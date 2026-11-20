@@ -151,7 +151,7 @@
 
 | endpoint | 入参 | 返回 |
 | --- | --- | --- |
-| `accounts/list` | — | `{ accounts: AccountMeta[], defaultIds, tickMs }`（默认只列未隐藏；`includeHidden` 可选） |
+| `accounts/list` | `{ includeHidden?, kind? }` | `{ accounts: AccountMeta[], defaultIds, tickMs }`（默认只列未隐藏；`kind` 只取该资产族，股票面板用它避免客户端过滤） |
 | `accounts/create` | `{ name, initialCash? }` | `AccountMeta` |
 | `accounts/rename` | `{ id, name }` | `AccountMeta` |
 | `accounts/hide` / `accounts/unhide` | `{ id }` | `AccountMeta` |
