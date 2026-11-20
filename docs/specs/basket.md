@@ -214,7 +214,7 @@ RPC：
 | `src/contract.ts` | 上述类型 |
 | `src/service/paper-service.ts` | `basketPreview` / `basketPlace`，复用 `sync`、`fetchQuotes`、`checkOrder`、`transact` |
 | `src/service/rpc.ts` | `basket/preview`、`basket/place` 与 payload 校验 |
-| `src/client/index.js` | `BasketTab` + 新页签；不改 K 线、交易票、行情页 |
+| `src/client/` | `BasketTab` + 新页签；不改 K 线、交易票、行情页 |
 | `tests/basket.test.mjs`（新） | 解析、分配、整手、费用回冲 |
 | `tests/service.test.mjs` | 预览/下单/时段/幂等/整批拒绝 |
 | `tests/rpc.test.mjs` | 新 endpoint 校验 |
