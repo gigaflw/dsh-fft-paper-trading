@@ -260,7 +260,7 @@ interface AccountState {
 
 未落地的事件（`account.settings`、`risk.blocked`）在 §14.3 里说明，当前不写。
 
-**幂等**：`requestId` 随 `order.submitted` 落账；下单前按 `requestId` 查已有订单，重复请求返回同一订单。
+**幂等**：`requestId` 随 `order.submitted` 落账；下单前按 `requestId` 查已有订单，重复请求返回同一订单。同一 `requestId` 若换了草稿参数（方向/数量/限价），拒绝为 `INVALID_ARGUMENT`，避免把“改单”静默吞成旧单。
 **确定性**：成交价、报价时间、交易日写进事件；重放不依赖当前行情。
 **失败关闭**：不变量失败 → 写 `ledger.violation`，`blocked = true`，下单/撤单直接拒绝。
 
