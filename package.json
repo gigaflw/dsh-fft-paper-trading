@@ -62,7 +62,8 @@
     "verify:translation": "node scripts/verify-translation-pairing.mjs",
     "sync-profile": "node scripts/sync-profile.mjs",
     "pack:npm": "node scripts/pack-npm.mjs",
-    "public:mirror": "node scripts/mirror-public.mjs"
+    "public:mirror": "node scripts/mirror-public.mjs",
+    "golden:update": "GOLDEN_UPDATE=1 node --test tests/golden.test.mjs"
   },
   "dependencies": {
     "@dsh-ft/dsh-fft-settings": "^0.7.0",
