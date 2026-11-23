@@ -1161,7 +1161,7 @@ src/client/index.js              # 账户切换 + StockDashboard / FuturesDashbo
 - **账户 = 一本股票账**；期货仍是独立单账户（`futures`）。默认股票账户 id 仍是 `default`，旧账本零迁移。
 - **插件对会话零知识**：没有 sessionId、没有绑定、没有「当前账户」服务端状态。调用方（面板或模型）显式指定账户名或 id；不指定即默认账户。
 - 账户名允许重复（中文、1–16 字），`id` 是唯一可靠的句柄；重名时按名字解析会报错并要求 id。
-- 账户元数据：`name`、`hidden`（从面板与对比页隐藏，仍可按 id 交易）、`locked`（拒写：下单/重置/出入金/恢复账本；查询、撤单、导出照常；已有挂单不撤销、继续撮合，股票与期货一致）。账户笔记是另一回事：一整块自由改写的长文，存 `paper-trading/<id>/note.md`，整块覆盖、无时间戳、只读给「笔记」页，**模型没有工具入口**。
+- 账户元数据：`name`、`archived`（归档：从面板与对比页消失，并等同冻结——下单/重置/出入金/恢复账本被拒，错误码 `ACCOUNT_ARCHIVED`；已有挂单不撤销、仍撮合；可恢复归档，且不改写 `locked`）、`locked`（拒写：下单/重置/出入金/恢复账本；查询、撤单、导出照常；已有挂单不撤销、继续撮合，股票与期货一致）。账户笔记是另一回事：一整块自由改写的长文，存 `paper-trading/<id>/note.md`，整块覆盖、无时间戳、只读给「笔记」页，**模型没有工具入口**。
 - 不提供删除：人/AI 直接删目录并从 `accounts.json` 去掉条目；两处必须一起删，否则启动时会被自动补登记或标记 `missing`。
 
 ### 21.2 组成
@@ -1170,7 +1170,7 @@ src/client/index.js              # 账户切换 + StockDashboard / FuturesDashbo
 | --- | --- |
 | 注册表 | `$DSH_HOME/paper-trading/accounts.json`（v3；原子写；v1 的 `archived`/`bindings` 自动兼容，v2 的 `note` 已废弃） |
 | 账户装配 | `AccountRegistry` + 每账户一个 `PaperService`；默认账户在 `apply` 时即建，其余按需 |
-| RPC | 信封多一个可选 `account`；`accounts/*`（列表/新建/改名/隐藏/锁定）、`note/get`／`note/set`（账户笔记）、`compare/get` |
+| RPC | 信封多一个可选 `account`；`accounts/*`（列表/新建/改名/归档/锁定）、`note/get`／`note/set`（账户笔记）、`compare/get` |
 | 工具 | 账户/预览/下单/撤单/复盘 5 个加可选 `account`；新增 `paper_account`（15→16 个） |
 | 行情 | `CachedMarketData` 统一挡在 port 前：按 symbol 的 TTL、microtask 单飞、失败负缓存；一个 scheduler tick 全部账户 |
 | 面板 | 顶栏账户下拉 +「对比」页（归一化净值叠加 + 按收益排序的指标表）+「笔记」页（整页长文，自动保存） |

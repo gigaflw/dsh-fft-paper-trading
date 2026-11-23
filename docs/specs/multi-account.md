@@ -16,8 +16,8 @@
 **目标**
 
 - 同一进程内 N 本股票账（上限 20），各自初始资金、账本、复盘。
-- 账户元数据：中文名（**允许重名**）、隐藏、锁定；另有**一整块可自由改写的账户笔记**（不是标签，见 §4.3）。
-- 人：面板顶栏下拉选账户，交易/持仓/订单/复盘/对比全部作用于所选账户（可直接操作所有未隐藏账户）。
+- 账户元数据：中文名（**允许重名**）、归档、锁定；另有**一整块可自由改写的账户笔记**（不是标签，见 §4.3）。
+- 人：面板顶栏下拉选账户，交易/持仓/订单/复盘/对比全部作用于所选账户（可直接操作所有未归档账户）。
 - 模型：工具调用带 `account` 参数指定账户名或 id，缺省为默认账户；**无需绑定、无需登录态、无会话概念**。
 - 共享行情：N 个账户同一 tick 内对同一标的最多一次上游调用，且同一 tick 内报价一致。
 - 面板：账户切换器 + 「对比」页（多条净值曲线叠加 + 指标表）。
@@ -28,7 +28,7 @@
 - 会话 ↔ 账户绑定、会话列表、会话内身份（本插件不碰会话）。
 - 比赛模式：锁定绑定、封榜、综合分、名次徽标、基准指数、基准超额。
 - 期货多账户（期货仍单账户 `futures`；registry 用 `kind` 预留）。
-- 删除账户功能（只做隐藏；真删由人或 AI 直接操作本地文件）。
+- 删除账户功能（只做归档；真删由人或 AI 直接操作本地文件）。
 - 跨账户转账、账户克隆/按日 fork、账户级自选。
 - 多机/远程访问、多实例共享同一 `$DSH_HOME`（见 §12 风险）。
 
@@ -40,7 +40,7 @@
 2. 我切到「价值组」，交易/持仓/订单/复盘都跟着它；切回「默认账户」也一样。
 3. 我在「对比」页看到多条净值曲线和指标表，按收益排序。
 4. 我在「笔记」页里随手写策略思路；过两天改名，笔记还在；切到另一个账户，笔记跟着换。
-5. 我把跑完的实验账户「隐藏」，它从下拉里消失但数据还在；我锁定一个账户防误操作。
+5. 我把跑完的实验账户「归档」，它从下拉和对比页消失、不能再交易，但数据还在；我想继续观察的账户则用「锁定」。
 
 **AI**
 
@@ -58,7 +58,7 @@
 | `kind` | `stock` / `futures`。v1 只有股票可新建 |
 | `name` | 显示名，自定义中文，1–16 字符，**允许重名** |
 | `createdAt` | ISO 时间 |
-| `hidden` | 隐藏：不出现在下拉与对比页；仍可按 id 解析、可解隐藏 |
+| `archived` | 归档：从下拉与对比页消失，并等同冻结（下单/重置/出入金/恢复账本被拒）；已有挂单仍撮合；可按 id 解析、可恢复归档 |
 | `locked` | 锁定：拒绝下单/重置/出入金/恢复账本；查询、撤单、导出照常；**已有挂单不撤销，仍按行情撮合** |
 | `initialCashCents` | 首次开户的初始资金意图（开户事件写入账本后只作记录） |
 | `missing` | 账本目录不存在（发现式同步时标记），只读提示 |
@@ -67,9 +67,11 @@
 
 **解析规则**（RPC 与工具共用）：先按 `id` 精确匹配；再按 `name` 匹配，命中多个 → 报错「账户名不唯一，请用 id」；都不中 → `ACCOUNT_NOT_FOUND`；缺省 → 该 kind 的默认账户。
 
-期货账户是固定伪账户：id 恒为 `futures`、不可新建、不可改名、不可隐藏，只有「锁定」对它生效（限制下单/出入金/重置）。多账户只扩展股票侧。
+期货账户是固定伪账户：id 恒为 `futures`、不可新建、不可改名、不可归档，只有「锁定」对它生效（限制下单/出入金/重置）。多账户只扩展股票侧。
 
 锁定语义对股票和期货一致：只拦“新的状态变更”，不接管已在账本里的挂单——挂单仍按行情撮合，也可以随时撤单。这样锁定是“防误操作”，而不是“暂停撮合”。
+
+归档 = 一次性“收起 + 冻结”：归档后不可交易、不可重置/出入金/恢复账本（错误码 `ACCOUNT_ARCHIVED`），也不出现在下拉与对比页；账本、备份与名字都保留，可随时恢复归档。为避免补账复杂度，归档不停止调度器：已有挂单仍可能成交、日切照常推进。归档不会改写 `locked`，恢复归档后原来的锁定状态原样保留。
 
 ### 4.3 账户笔记（不是字段，也不是日志）
 
@@ -87,13 +89,13 @@
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "updatedAt": "2026-11-19T10:00:00.000Z",
   "tickMs": 5000,
   "accounts": [
-    { "id": "default", "kind": "stock", "name": "默认账户", "createdAt": "…", "hidden": false, "locked": false },
-    { "id": "futures", "kind": "futures", "name": "期货账户", "createdAt": "…", "hidden": false, "locked": false },
-    { "id": "acc-3f9ka", "kind": "stock", "name": "价值组", "createdAt": "…", "hidden": false, "locked": false, "initialCashCents": 100000000 }
+    { "id": "default", "kind": "stock", "name": "默认账户", "createdAt": "…", "archived": false, "locked": false },
+    { "id": "futures", "kind": "futures", "name": "期货账户", "createdAt": "…", "archived": false, "locked": false },
+    { "id": "acc-3f9ka", "kind": "stock", "name": "价值组", "createdAt": "…", "archived": false, "locked": false, "initialCashCents": 100000000 }
   ]
 }
 ```
@@ -101,7 +103,7 @@
 - 文件里**没有任何会话信息**：没有 sessionId、没有绑定表。
 - 只有宿主进程写它；面板与工具都经注册表服务改，不直接落盘。
 - 文件损坏/不可解析：退化为「只有 default + futures」并在面板 banner 提示，不阻塞交易。
-- v1 文件（含 `bindings` / `lockBindings` / `archived`）读到后自动丢弃未知字段、`archived` 视为 `hidden`。
+- v1 文件（含 `bindings` / `lockBindings` / `archived`）读到后自动丢弃未知字段。v3→v4：`hidden` 改名为 `archived`（语义升级为“归档即冻结”），旧 `hidden=true` 的账户升级后自动视为已归档；v1 的 `archived` 同样映射到 `archived`。
 
 ## 5 账户生命周期
 
@@ -110,12 +112,12 @@
 | 创建 | 生成 id + 目录；初始资金默认 100 万或指定 | `paper_account create`、面板「新建账户」 |
 | 改名 | 只改显示名，不动账本与目录；允许与他人重名 | `paper_account rename`、面板 |
 | 笔记 | 整块覆盖写（不可追加、无时间戳） | 面板「笔记」页的 `note/set`（不给模型工具） |
-| 隐藏 | `hidden=true`；从下拉与对比页消失；仍可按 id 解析 | `paper_account hide`、面板 |
-| 解隐藏 | `hidden=false` | `paper_account unhide`、面板 |
+| 归档 | `archived=true`；从下拉与对比页消失，并冻结交易/重置/出入金/恢复账本；已有挂单仍撮合 | `paper_account archive`、面板「归档账户」 |
+| 恢复归档 | `archived=false`；若归档前是锁定状态则仍是锁定 | `paper_account unarchive`、面板「已归档」区点按恢复 |
 | 锁定 | 拒绝下单/重置/出入金/恢复；已有挂单仍撮合；允许撤单、查询、导出 | `paper_account lock/unlock`、面板 |
 | 删除 | **不做**：人/AI 直接改 `accounts.json` 并删目录即可（见 §11） | — |
 
-限制：股票账户 ≤ 20（隐藏的计入）；名字长度校验；笔记容量 100 KB；id 不可改；默认账户不可隐藏。
+限制：股票账户 ≤ 20（归档的计入）；名字长度校验；笔记容量 100 KB；id 不可改；默认账户不可归档。
 
 ## 6 行情与 tick（按需，不按账户数）
 
@@ -151,12 +153,12 @@
 
 | endpoint | 入参 | 返回 |
 | --- | --- | --- |
-| `accounts/list` | `{ includeHidden?, kind? }` | `{ accounts: AccountMeta[], defaultIds, tickMs }`（默认只列未隐藏；`kind` 只取该资产族，股票面板用它避免客户端过滤） |
+| `accounts/list` | `{ includeArchived?, kind? }` | `{ accounts: AccountMeta[], defaultIds, tickMs }`（默认只列未归档；`kind` 只取该资产族，股票面板用它避免客户端过滤） |
 | `accounts/create` | `{ name, initialCash? }` | `AccountMeta` |
 | `accounts/rename` | `{ id, name }` | `AccountMeta` |
-| `accounts/hide` / `accounts/unhide` | `{ id }` | `AccountMeta` |
+| `accounts/archive` / `accounts/unarchive` | `{ id }` | `AccountMeta` |
 | `accounts/lock` / `accounts/unlock` | `{ id }` | `AccountMeta` |
-| `compare/get` | — | `{ accounts: CompareRow[] }`（不含隐藏账户） |
+| `compare/get` | — | `{ accounts: CompareRow[] }`（不含归档账户） |
 
 `CompareRow`：`{ id, name, locked, initialCash, equity, pnl, pnlPct, todayPnl, maxDrawdownPct, tradeCount, points: [{ date, equity }] }`。`points` 取自 `state.dayEquity`；**不含名次**（客户端按收益排序即榜单）。`compare/get` 除日界取价外不触发行情。
 
@@ -167,8 +169,8 @@
 | `paper_stock_account` | 增加可选 `account` |
 | `paper_stock_preview` / `_order` / `_cancel` / `_review` | 增加可选 `account` |
 | `paper_stock_market` / `_quote` | 不变（与账户无关：时段、搜索、报价是全局的） |
-| **`paper_account`（新增，第 16 个）** | `action`: `list` / `create` / `rename` / `hide` / `unhide` / `lock` / `unlock`；参数 `name`、`newName`、`initialCash`、`includeHidden`。**没有笔记动作**（人专属，模型不可读写） |
-| `paper_ledger` | 不变（仍只操作默认/期货账本；多账户的恢复入口本轮不做，列入后续） |
+| **`paper_account`（新增，第 16 个）** | `action`: `list` / `create` / `rename` / `archive` / `unarchive` / `lock` / `unlock`；参数 `name`、`newName`、`initialCash`、`includeArchived`。**没有笔记动作**（人专属，模型不可读写） |
+| `paper_ledger` | 增加可选 `account`（任意股票账户的 id/名字；期货固定 `futures`）：列表/恢复/备份作用于该账本 |
 | `paper_futures_*` | 不变 |
 
 工具总数 15 → 16；`tests/wiring.test.mjs` 同步。**工具描述里明确写：不传 account 就是默认账户**，避免模型以为有「当前账户」状态。
@@ -179,8 +181,8 @@
 
 `[股票 | 期货]` 之后加账户控件（仅股票页签显示；期货只有 `futures` 一个账户，隐藏控件）：
 
-- 下拉：显示当前账户名；列出未隐藏账户（只显示名字，**不显示笔记**），当前项高亮；菜单里含「笔记」入口，跳到「笔记」页；
-- 下拉底部：`＋ 新建账户`；其余动作：重命名 / 笔记 / 隐藏 / 锁定；
+- 下拉：显示当前账户名；列出未归档账户（只显示名字，**不显示笔记**），当前项高亮；菜单里含「笔记」入口，跳到「笔记」页；已归档账户在「已归档」区列出，点按即恢复归档；
+- 下拉底部：`＋ 新建账户`；其余动作：重命名 / 笔记 / 归档 / 锁定；默认账户不显示「归档」；
 - 切换账户 → 重新拉 `account/get`、`list/orders`、`list/trades`、`review/get`；交易表单与预览跟着换；
 - 选择记忆：`localStorage: ft-paper-trading.current-account.v1`（只存股票账户 id），失效回落默认账户。
 
@@ -193,26 +195,26 @@
 新增页签「对比」（与交易/持仓/订单/复盘并列）：
 
 - 图：多条**归一化到 100** 的净值曲线（SVG，复用 `EquityChart` 画法），图例为账户名；
-- 表：账户名、初始资金、当前权益、累计收益、今日收益、最大回撤、成交笔数、状态（隐藏账户不显示）；
+- 表：账户名、初始资金、当前权益、累计收益、今日收益、最大回撤、成交笔数、状态（归档账户不显示）；
 - 排序：默认累计收益降序，可点列切换；
-- 空态：未隐藏账户 < 2 时提示「至少两个账户才有对比」。
+- 空态：未归档账户 < 2 时提示「至少两个账户才有对比」。
 
 ### 9.3 降级
 
 - 窄窗（< 900px）：「对比」表隐藏「成交」列，表格容器横滚，曲线高度降；
-- 隐藏账户不出现在下拉与对比页；锁定账户在下拉里带灰色「锁定」标记；
+- 归档账户不出现在可选列表与对比页（只在「已归档」区出现）；锁定账户在下拉里带灰色「锁定」标记；
 - 账本缺失（`missing`）在下拉里标红，点击只提示路径。
 
 ## 10 兼容与迁移
 
 - **不改账本格式**；旧目录 `default/`、`futures/` 原样使用。
 - 启动时 `syncRegistry()`：注册表缺失 → 用 `default`/`futures` 初始化；发现 `paper-trading/*/events.jsonl` 但注册表没有 → 按目录名补登记（`futures` 为期货，其余为股票）；注册表有条目但目录消失 → 标 `missing`，不自动删除。
-- v1 注册表字段兼容：`archived`→`hidden`，`bindings`/`lockBindings` 丢弃。
+- v3 注册表字段兼容：`hidden`→`archived`（归档即冻结）；v1 的 `archived` 同样视为归档；`bindings`/`lockBindings` 丢弃。
 - RPC 与工具新增参数都是可选，旧调用行为不变；`AccountView` 不新增必填字段。
 
 ## 11 「删除」的边界（为什么不提供）
 
-人（或 AI 用文件工具）可以自己做到：删 `paper-trading/<id>/` 目录，并从 `accounts.json` 里去掉该条目。插件不提供删除入口，原因：账本是一次性资产，误删不可恢复；隐藏已能满足「不想看见」的需求。
+人（或 AI 用文件工具）可以自己做到：删 `paper-trading/<id>/` 目录，并从 `accounts.json` 里去掉该条目。插件不提供删除入口，原因：账本是一次性资产，误删不可恢复；「归档」已能满足“不再看见、不再交易、数据保留”的需求。
 
 副作用提醒（写进 README）：只删目录不删条目 → 启动时标 `missing`，可恢复；只删条目不删目录 → 启动时按目录自动补登记（相当于删不掉）。**要真删必须两处一起删**，且 `backups/` 会一起消失。
 
@@ -222,19 +224,19 @@
 2. 工具带 `account: "价值组"` → 落该账户；不带 → 落 `default`；带不存在的名字 → `ACCOUNT_NOT_FOUND`，不静默落默认。
 3. 重名账户：`paper_account list` 正常列出；按名字调用 → `INVALID_ARGUMENT` 提示用 id；按 id 调用正常。
 4. 中文名：创建、改名、重名允许、超长拒绝；目录名不受影响；改名后笔记与历史不受影响。
-5. 隐藏账户：不出现在下拉与对比页；按 id 仍可查询；可解隐藏。
+5. 归档账户：不出现在可选列表与对比页；按 id 仍可查询；交易/重置/出入金/恢复账本被拒（`ACCOUNT_ARCHIVED`）；可恢复归档，且恢复后保留归档前的锁定状态。
 6. 面板切换账户后四个页签跟随；刷新保持上次选择；锁定账户带标记。
 7. 对比页：3 个账户曲线归一化叠加、按收益排序；不足两个账户显示空态。
-8. 锁定账户：`order/place`、`reset`、`deposit`、`withdraw`、`ledger/restore` 被拒；查询/复盘/导出/撤单正常；期货账户同样受锁限制；锁定不撤销已有挂单，它们仍可成交。
+8. 锁定账户：`order/place`、`reset`、`deposit`、`withdraw`、`ledger/restore` 被拒；查询/复盘/导出/撤单正常；期货账户同样受锁限制；锁定不撤销已有挂单，它们仍可成交。归档账户行为等同锁定，错误码为 `ACCOUNT_ARCHIVED`。
 9. **行情不随账户数放大**：6 个账户各持 2 只、其中 2 个账户各有 1 笔挂单，一个宿主体内 fake port 的 `quotes` 调用只覆盖这 2 个标的（≤2 次），持仓账户不产生调用；面板轮询时才带上持仓标的。
-10. 重启：注册表、账户、隐藏/锁定状态与笔记恢复；v1/v2 文件升级后不丢账户。
+10. 重启：注册表、账户、归档/锁定状态与笔记恢复；v1/v2/v3 文件升级后不丢账户。
 11. `pnpm test` 全绿；`pnpm run verify:translation` 通过。
 
 ## 13 分期与估算
 
 | PR | 内容 | 人日 |
 | --- | --- | --- |
-| 1 | 注册表（含 hidden）+ 多 service 装配 + RPC `account` 维度 + 迁移 | 1.5 |
+| 1 | 注册表（含 archived）+ 多 service 装配 + RPC `account` 维度 + 迁移 | 1.5 |
 | 2 | 工具 `account` 参数 + `paper_account`（无绑定） | 1 |
 | 3 | `CachedMarketData` + 单调度器 + 有效 tick | 1.5 |
 | 4 | 面板账户下拉 + 各页签跟随 + 选择记忆 | 1.5 |
@@ -249,4 +251,4 @@
 3. **共享缓存语义**：同一 tick 内所有账户同价（对齐），但刚下的单可能用到最多一个 tick 前的价；README 说明。
 4. **多实例共享 `$DSH_HOME`**：`accounts.json` 无跨进程锁，双进程会互相覆盖。约定单实例；文档声明。
 5. **重名账户的解析**：按名字调用会报错要求 id；模型需要先 `list` 拿到 id（工具描述里写清）。
-6. **已定**：账户笔记不进下拉（下拉只显示名字，笔记在「笔记」页）；宿主兜底 tick 保持 5s，只对挂单账户取行情（隐藏账户也会被撮合）。
+6. **已定**：账户笔记不进下拉（下拉只显示名字，笔记在「笔记」页）；宿主兜底 tick 保持 5s，只对挂单账户取行情（归档账户也会被撮合与日切）。
