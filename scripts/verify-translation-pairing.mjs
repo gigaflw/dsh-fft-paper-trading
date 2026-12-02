@@ -2,7 +2,8 @@
 /**
  * Bilingual-pair gate for the repository's root README.
  *
- * The README ships as a pair: English `README.md` and Chinese `README.zh.md`,
+ * The README ships as a pair: Chinese `README.md` (the default, and the page npm and
+ * GitHub show) and English `README.en.md`,
  * each carrying a language switcher under its H1. Both languages carry equal
  * authority, so the pair must stay structurally identical — same headings,
  * byte-identical fenced code blocks, same table and list shapes, and links that
@@ -33,16 +34,16 @@ const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const LIST_MARKER = /^(\s{0,3})([-*+]|\d{1,9}[.)])\s+/
 const INLINE_LINK = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
 const REFERENCE_DEFINITION = /^\s*\[[^\]]+\]:\s*(\S+)/
-const SWITCHER_EN = /^English \| \[中文\]\(([^)]+)\)$/
-const SWITCHER_ZH = /^\[English\]\(([^)]+)\) \| 中文$/
+const SWITCHER_PRIMARY = /^中文 \| \[English\]\(([^)]+)\)$/
+const SWITCHER_SECONDARY = /^\[中文\]\(([^)]+)\) \| English$/
 const REPOSITORY_BLOB_ROOT = 'https://github.com/gigaflw/dsh-fft-paper-trading/blob/main/'
 
 /** The two repository-relative paths that form one pair. */
 export function pairPaths(source) {
-  if (!source.endsWith('.md') || source.endsWith('.zh.md')) {
-    throw new Error(`expected an English Markdown path, received ${JSON.stringify(source)}`)
+  if (!source.endsWith('.md') || source.endsWith('.en.md')) {
+    throw new Error(`expected the primary Markdown path, received ${JSON.stringify(source)}`)
   }
-  return { source, zh: source.replace(/\.md$/, '.zh.md') }
+  return { source, en: source.replace(/\.md$/, '.en.md') }
 }
 
 /** Every root README (case-insensitive) is in the corpus, discovered per run. */
@@ -56,7 +57,7 @@ export function corpusSources(root = repoRoot) {
 /** Resolve a CLI argument (`README.md`, `README.zh.md`, `README`) to its pair. */
 export function sourceOfArgument(argument, root = repoRoot) {
   const name = argument.replace(/^\.\//, '')
-  const candidate = name.endsWith('.zh.md') ? name.slice(0, -'.zh.md'.length) + '.md' : name.endsWith('.md') ? name : `${name}.md`
+  const candidate = name.endsWith('.en.md') ? name.slice(0, -'.en.md'.length) + '.md' : name.endsWith('.md') ? name : `${name}.md`
   if (existsSync(join(root, candidate))) return pairPaths(candidate)
   throw new Error(`${argument}: no README pair in this repository`)
 }
@@ -178,15 +179,15 @@ function signatureOf(markdown) {
   return { switcher, headings, code: fences.map(fence => ({ info: fence.info, body: fence.body })), tables, lists, links }
 }
 
-/** Relative paired documents use `.md` on the English side and `.zh.md` on the Chinese side. */
+/** Relative paired documents use `.md` on the Chinese side and `.en.md` on the English side. */
 function linkExpectation(target, side, root) {
   const relative = !/^[a-z][a-z0-9+.-]*:/i.test(target) && !target.startsWith('#') && !target.startsWith('/')
   if (!relative) return { kind: 'plain', value: target }
-  if (side === 'en' && target.endsWith('.md') && existsSync(join(root, target.replace(/\.md$/, '.zh.md')))) {
+  if (side === 'primary' && target.endsWith('.md') && existsSync(join(root, target.replace(/\.md$/, '.en.md')))) {
     return { kind: 'paired', value: target }
   }
-  if (side === 'zh' && target.endsWith('.zh.md') && existsSync(join(root, target))) {
-    return { kind: 'paired', value: target.replace(/\.zh\.md$/, '.md') }
+  if (side === 'secondary' && target.endsWith('.en.md') && existsSync(join(root, target))) {
+    return { kind: 'paired', value: target.replace(/\.en\.md$/, '.md') }
   }
   return { kind: 'plain', value: target }
 }
@@ -196,29 +197,29 @@ function linkExpectation(target, side, root) {
  *
  * @returns {string[]} Mismatches, empty when the two sides share a shape.
  */
-export function structureViolations(en, zh, root = repoRoot) {
-  const left = signatureOf(en)
-  const right = signatureOf(zh)
+export function structureViolations(primary, secondary, root = repoRoot) {
+  const left = signatureOf(primary)
+  const right = signatureOf(secondary)
   const mismatches = []
   const enHeadings = left.headings.join(',')
   const zhHeadings = right.headings.join(',')
-  if (enHeadings !== zhHeadings) mismatches.push(`heading depths: English [${enHeadings}] vs Chinese [${zhHeadings}]`)
+  if (enHeadings !== zhHeadings) mismatches.push(`heading depths: Chinese [${enHeadings}] vs English [${zhHeadings}]`)
   if (JSON.stringify(left.code) !== JSON.stringify(right.code)) {
     const index = left.code.findIndex((fence, at) => JSON.stringify(fence) !== JSON.stringify(right.code[at]))
     mismatches.push(`fenced code block #${index + 1} differs (info strings and bodies must be byte-identical)`)
   }
   const enTables = left.tables.join(',')
   const zhTables = right.tables.join(',')
-  if (enTables !== zhTables) mismatches.push(`table shapes: English [${enTables}] vs Chinese [${zhTables}]`)
+  if (enTables !== zhTables) mismatches.push(`table shapes: Chinese [${enTables}] vs English [${zhTables}]`)
   const enLists = left.lists.join(',')
   const zhLists = right.lists.join(',')
-  if (enLists !== zhLists) mismatches.push(`list shapes: English [${enLists}] vs Chinese [${zhLists}]`)
-  const enLinks = left.links.map(target => linkExpectation(target, 'en', root))
-  const zhLinks = right.links.map(target => linkExpectation(target, 'zh', root))
+  if (enLists !== zhLists) mismatches.push(`list shapes: Chinese [${enLists}] vs English [${zhLists}]`)
+  const enLinks = left.links.map(target => linkExpectation(target, 'primary', root))
+  const zhLinks = right.links.map(target => linkExpectation(target, 'secondary', root))
   if (JSON.stringify(enLinks) !== JSON.stringify(zhLinks)) {
     const index = enLinks.findIndex((link, at) => JSON.stringify(link) !== JSON.stringify(zhLinks[at]))
     const describe = link => link === undefined ? 'missing' : `${link.kind} ${link.value}`
-    mismatches.push(`link #${index + 1}: English ${describe(enLinks[index])} vs Chinese ${describe(zhLinks[index])}`)
+    mismatches.push(`link #${index + 1}: Chinese ${describe(enLinks[index])} vs English ${describe(zhLinks[index])}`)
   }
   return mismatches
 }
@@ -228,21 +229,21 @@ export function structureViolations(en, zh, root = repoRoot) {
  *
  * @returns {string[]} Violations, empty when the two sides are aligned.
  */
-export function pairViolations(en, zh, paths = pairPaths('README.md'), root = repoRoot) {
+export function pairViolations(primary, secondary, paths = pairPaths('README.md'), root = repoRoot) {
   const violations = []
-  const enSwitch = switcherOf(en)
-  const zhSwitch = switcherOf(zh)
-  if (enSwitch === undefined || SWITCHER_EN.test(enSwitch.text) === false) {
-    violations.push(`${paths.source}: the line after the H1 must be "English | [中文](<README.zh.md>)"`)
-  } else if (!switcherTargets(paths.zh).includes(SWITCHER_EN.exec(enSwitch.text)[1])) {
-    violations.push(`${paths.source}: the language switcher must target ${paths.zh} (relative, or ${REPOSITORY_BLOB_ROOT}${paths.zh})`)
+  const primarySwitch = switcherOf(primary)
+  const secondarySwitch = switcherOf(secondary)
+  if (primarySwitch === undefined || SWITCHER_PRIMARY.test(primarySwitch.text) === false) {
+    violations.push(`${paths.source}: the line after the H1 must be "中文 | [English](<README.en.md>)"`)
+  } else if (!switcherTargets(paths.en).includes(SWITCHER_PRIMARY.exec(primarySwitch.text)[1])) {
+    violations.push(`${paths.source}: the language switcher must target ${paths.en} (relative, or ${REPOSITORY_BLOB_ROOT}${paths.en})`)
   }
-  if (zhSwitch === undefined || SWITCHER_ZH.test(zhSwitch.text) === false) {
-    violations.push(`${paths.zh}: the line after the H1 must be "[English](<README.md>) | 中文"`)
-  } else if (!switcherTargets(paths.source).includes(SWITCHER_ZH.exec(zhSwitch.text)[1])) {
-    violations.push(`${paths.zh}: the language switcher must target ${paths.source}`)
+  if (secondarySwitch === undefined || SWITCHER_SECONDARY.test(secondarySwitch.text) === false) {
+    violations.push(`${paths.en}: the line after the H1 must be "[中文](<README.md>) | English"`)
+  } else if (!switcherTargets(paths.source).includes(SWITCHER_SECONDARY.exec(secondarySwitch.text)[1])) {
+    violations.push(`${paths.en}: the language switcher must target ${paths.source}`)
   }
-  for (const mismatch of structureViolations(en, zh, root)) violations.push(`${paths.source}/${paths.zh}: ${mismatch}`)
+  for (const mismatch of structureViolations(primary, secondary, root)) violations.push(`${paths.source}/${paths.en}: ${mismatch}`)
   return violations
 }
 
@@ -257,11 +258,11 @@ export function checkPair(source, root = repoRoot) {
     const absolute = join(root, relative)
     return existsSync(absolute) ? readFileSync(absolute, 'utf8') : undefined
   }
-  const en = read(paths.source)
-  const zh = read(paths.zh)
-  if (en === undefined) return [`${paths.source} is missing`]
-  if (zh === undefined) return [`${paths.zh} is missing (every root README needs its Chinese counterpart)`]
-  return pairViolations(en, zh, paths, root)
+  const primary = read(paths.source)
+  const secondary = read(paths.en)
+  if (primary === undefined) return [`${paths.source} is missing`]
+  if (secondary === undefined) return [`${paths.en} is missing (every root README needs its English counterpart)`]
+  return pairViolations(primary, secondary, paths, root)
 }
 
 function printHelp() {

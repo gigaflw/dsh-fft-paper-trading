@@ -1,91 +1,95 @@
-# Paper Trading: dsh-fft-paper-trading
+# 模拟交易: dsh-fft-paper-trading
 
-English | [中文](https://github.com/gigaflw/dsh-fft-paper-trading/blob/main/README.zh.md)
+中文 | [English](README.en.md)
 
 [![npm](https://img.shields.io/npm/v/@dsh-ft/dsh-fft-paper-trading)](https://www.npmjs.com/package/@dsh-ft/dsh-fft-paper-trading)
 [![license](https://img.shields.io/npm/l/@dsh-ft/dsh-fft-paper-trading)](LICENSE)
 
-Open an A-share / commodity futures account in DeepSeek Harness without opening a brokerage account
+在 DeepSeek Harness 里开一个不用开户的 A 股 / 商品期货账户，内置免费数据源
 
-![Trade page: fill in symbol, side and quantity, and the cost and post-trade cash are computed as you type; the K-line chart stays on the right](assets/screenshots/trade.jpg)
+![交易页：填完代码、方向、数量，成本与成交后现金即时算出；右侧常驻 K 线](assets/screenshots/trade.jpg)
 
-> DSH ≥ 0.2.0-rc.2 · quotes, trading calendar and K-line built in · ledger stored locally
+> DSH ≥ 0.2.0-rc.2 · 自带行情、交易日历与 K 线 · 账本存本地
 
-## What it looks like
+## 效果
 
-*Review page: period statistics, equity curve, fills, end-of-day report and cash flows.*
+*复盘页：区间统计、权益曲线、成交记录、日终报告与资金流水。*
 
-![Review page](assets/screenshots/review.jpg)
+![复盘页](assets/screenshots/review.jpg)
 
-*Futures page: open long / open short / close long / close short, with contract terms, margin and risk ratio on one screen.*
+*期货页：开多 / 开空 / 平多 / 平空，合约要素、保证金与风险度同屏。*
 
-![Futures page](assets/screenshots/futures.jpg)
+![期货页](assets/screenshots/futures.jpg)
 
-## Features
+有问题、想提需求，或想第一时间知道新版，扫码进群（二维码随群更新，失效时请在 issue 里说一声）：
 
-- **Everything is priced before you place the order**: type a symbol, side and quantity, and the estimated fill price, commission, stamp duty, transfer fee, post-trade cash and maximum affordable quantity all refresh together — there is no separate quote lookup or preview step.
-- **Many stock accounts plus an independent futures account**: the default account is created the first time you open the panel; add as many stock accounts as you need (each with its own ledger, starting cash and review), while futures trade in lots, reserve margin, allow same-day (T+0) closing and settle at end of day.
-- **One ledger shared with the AI**: say “buy 200 shares of 000001 at market” or “review my trades this week” in the conversation and the model calls the ordering and review tools directly; with several accounts the model names one through the `account` argument, and an omitted argument means the default account.
-- **Order straight from the K-line**: the panel keeps a full K-line chart on screen; pick a symbol on the chart and its code is carried over to the trade page. The quotes page lets you page through sectors and add the symbols you follow to the shortlist.
-- **Build positions in bulk by weight**: import a `code,weight` CSV, set a budget, and buy up to 20 symbols in one batch; check shares, fees and remaining cash before submitting the whole batch.
-- **Reviews that reconcile**: equity curve, maximum drawdown, fill statistics, end-of-day report and cash flows, with returns already excluding deposits and withdrawals.
-- **Run several strategies apart, compare them together**: create accounts from the header picker, rename or archive them at will (an archived account stops trading but keeps its ledger, and can be restored), and keep a free-form notes page per account (auto-saved, out of reach of the model); the comparison tab overlays every account’s equity curve normalised to 100, ranked by return, with drawdown and fill counts.
-- **Practice without an API key**: the free tier quotes at the latest daily close; configure an FtShare key to switch to real-time quotes.
-- **The ledger stays local**: the event ledger is a file on this machine and is restored automatically after a DSH restart; the account is backed up before a reset.
+![扫码进群反馈需求](https://raw.githubusercontent.com/FTShare-Lab/dsh-plugin-fft-bundle/dev/assets/community-wechat-20261202.png)
 
-## Install
+## 功能
+
+- **下单前，账已经算完**：填代码、方向、数量，预估成交价、佣金、印花税、过户费、成交后现金、最多可买同步刷新，没有「查行情」「预览」两个多余步骤。
+- **股票多账户 + 独立期货账户**：首次打开自动开好默认账户；股票可以再建任意多个账户（各自独立账本、初始资金与复盘），期货账户独立，按手交易、占用保证金、T+0 平仓、日终结算。
+- **和 AI 共用同一本账**：对话里说「市价买 200 股 000001」「复盘我这周的交易」，模型直接调用下单与复盘工具；有多个账户时用 `account` 参数指定账户名，不传就是默认账户。
+- **从 K 线直接开单**：面板里常驻完整 K 线，在图上点选标的，代码自动带进交易页；行情页可翻板块、把常看的标的加入备选。
+- **按权重批量建仓**：导入「代码,权重」CSV，填一个预算，一次买入最多 20 只；先看股数、费用、剩余现金，再整批提交。
+- **复盘能对账**：权益曲线、最大回撤、成交统计、日终报告、资金流水，收益已剔除出入金。
+- **多个策略分开记、放在一起比**：账户下拉里新建账户、随时改名或归档（归档后不再交易，数据保留、可随时恢复）；每个账户有自己的「笔记」页，想写多少写多少（自动保存，模型读写不到）；「对比」页把各账户净值曲线归一化到 100 叠加，按收益排序，也能看回撤与成交。
+- **没配 API Key 也能练**：免费档按日 K 收盘价报价，配置 FtShare Key 后切换实时行情。
+- **账本在本地**：事件账本落在本机文件，重启 DSH 自动恢复；重置账户前自动备份。
+
+## 安装
 
 ```sh
 dsh plugin add @dsh-ft/dsh-fft-paper-trading
 ```
 
-Requires DSH `>= 0.2.0-rc.2`. The plugin ships FtShare quotes, the trading calendar and the K-line view, so no separate data plugin is needed.
+需要 DSH `>= 0.2.0-rc.2`。安装后自带 FtShare 行情、交易日历与 K 线视图，不需要再单独安装数据插件。
 
-- The full K-line view needs Python 3.10+ on this machine and prepares its runtime over the network on first launch; a failed preparation does not affect ordering, positions or review.
-- **Do not** install it alongside `@dsh-ft/dsh-fft-bundle` or any other entry package that ships the FtShare data service: the data service row would be duplicated, and the related entries in the plugin manager could no longer be toggled separately.
+- 完整 K 线视图依赖本机 Python 3.10+，首次启动会联网准备运行环境；准备失败不影响下单、持仓和复盘。
+- **不要**与 `@dsh-ft/dsh-fft-bundle` 或其他自带 FtShare 数据服务的入口包同时安装：数据服务行会重复，插件管理器里相关项将无法单独开关。
 
-## Get started in three steps
+## 上手三步
 
-1. Open “Paper Trading” in the sidebar and the accounts are created automatically: 1,000,000 CNY of simulated cash for stocks and 1,000,000 CNY for futures. Use “Funds” in the account header to deposit or withdraw at any time.
-2. On the trade page, enter a symbol (such as `000001`), choose side, quantity and market or limit, then confirm the preview and submit. A limit order that does not cross rests as a pending order and can be canceled under “Orders”.
-3. “Review” shows equity, drawdown and fills, “Positions” shows sellable quantity and unrealized P&L; you can reset the account at any time and pick the starting cash (a backup is taken first).
+1. 打开侧栏「模拟交易」，自动开户：股票 100 万元、期货 100 万元；账户头的「资金」可随时注资、提款。
+2. 交易页输入代码（如 `000001`），选好方向、数量、市价或限价，预览确认后下单。限价单未穿越会挂单等待，可在「订单」撤单。
+3. 「复盘」看权益、回撤与成交，「持仓」看可卖与浮盈亏；随时可以重置账户并指定初始资金（重置前自动备份）。
 
-In the conversation, you can simply say:
+对话里可以直接说：
 
-- “What is 600519 trading at right now?”
-- “Buy 200 shares of 000001 at market, with the note: testing T+1”
-- “Review my stock trades this week”
+- 「现在 600519 多少钱？」
+- 「用市价买 200 股 000001，备注试试 T+1」
+- 「帮我复盘这周的股票交易」
 
-## Market data and API keys
+## 行情与 API Key
 
-Market data comes from FtShare in two tiers:
+行情来自 FtShare，分两档：
 
-- **API key configured**: real-time quotes.
-- **No API key**: the free tier. Quotes use the latest close — during the session that is the previous trading day's close — and minute bars and the real-time endpoints are unavailable. The anonymous quota is limited: once it runs out, quotes pause. You can keep trading with a hand-entered reference price, and quotes resume automatically when the quota recovers (about 24 hours, rolling).
+- **已配置 API Key**：实时行情。
+- **未配置 API Key**：免费档，报价取最近一个收盘价（盘中等于上一交易日收盘），分钟线与实时接口不可用；匿名额度有限，用尽后行情暂停，可用手填参考价继续交易，额度恢复后自动恢复（滚动约 24 小时）。
 
-Configure the API key in DSH under “Settings → Financial Terminal”; request one at [the FtShare website](https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh).
+API Key 在 DSH「设置 → 金融终端」中配置，申请地址：[FtShare 官网](https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh)。
 
-The panel header shows the data-source state (live / free / unavailable / invalid); when quotes are unavailable it says why and offers “Get API key” or “Retry”. When the trading calendar degrades to “Monday to Friday”, the panel flags it (holidays then count as trading days, and T+1, pending-order expiry and settlement are estimated on business days).
+面板顶栏会显示数据源状态（正常 / 免费 / 无 / 无效）；行情不可用时会说明原因并给出「获取 API Key」或「重试」入口。交易日历降级为「周一至周五」时面板会标注（此时节假日会被当作交易日，T+1、挂单过期与结算按工作日估算）。
 
-## Simulation rules and scope
+## 模拟规则与边界
 
-- **Stocks**: a market order fills once at the latest price, with no partial fills; a limit order rests only if it does not cross and is valid for the day. Price limits, trading halts, T+1 sellable quantity and commission / stamp duty / transfer fee are simulated per A-share rules; when quotes are missing you can order with a reference price. Orders placed outside continuous trading are accepted and queued: they fill at the next session's price.
-- **Futures**: commodity futures only (SHFE / INE / DCE / CZCE / GFEX), and orders are accepted only during the day session (09:00–11:30, 13:30–15:00). Positions settle at the closing price at 15:30 and go through the risk check. Night sessions, index and treasury futures, delivery and rollover are out of scope for this release.
-- **Scope**: no live trading, no margin trading or securities lending, no options, no Hong Kong / US stocks, and no strategy backtesting.
+- **股票**：市价单按最新价一次成交，无部分成交；限价单未穿越才挂单，当日有效。涨停/跌停、停牌、T+1 可卖、佣金/印花税/过户费按 A 股规则模拟；行情缺失时可用参考价下单。非连续竞价时段的委托照常受理并排队，在下一交易时段按当时行情成交。
+- **期货**：只做商品期货（SHFE / INE / DCE / CZCE / GFEX），只在日盘时段（09:00–11:30、13:30–15:00）接受委托；15:30 按收盘价结算并做风险检查。夜盘、股指/国债期货、交割与移仓不在本期。
+- **边界**：不接实盘，不做两融、期权、港美股与策略回测。
 
-## Data and privacy
+## 数据与隐私
 
-- The ledger lives under `paper-trading/` in the local DSH data directory (default `~/.dsh`), one file each for stocks and futures; nothing is uploaded to any server.
-- Resetting an account backs it up to `backups/` in the same directory first; when the account is locked by a fault, the panel shows the ledger path so you can export it and investigate.
-- For simulation and research only, with no live trading; this is not investment advice.
+- 账本保存在本机 DSH 数据目录（默认 `~/.dsh`）下的 `paper-trading/`（股票与期货各一份），不上传任何服务器。
+- 重置账户会先备份到同目录的 `backups/`；账户异常锁定时面板会给出账本路径，可导出后排查。
+- 仅用于模拟与研究，不接实盘，不构成投资建议。
 
-## Feedback
+## 反馈
 
-To report a bug or request a feature, use GitHub Issues (the “Feedback” button in the panel header is the same entry point):
+遇到 bug 或想加功能，走 GitHub Issues（面板顶栏「反馈」是同一入口）：
 
-- [Report a bug](https://github.com/gigaflw/dsh-fft-paper-trading/issues/new?template=bug_report.yml)
-- [Request a feature](https://github.com/gigaflw/dsh-fft-paper-trading/issues/new?template=feature_request.yml)
+- [报告 bug](https://github.com/gigaflw/dsh-fft-paper-trading/issues/new?template=bug_report.yml)
+- [功能建议](https://github.com/gigaflw/dsh-fft-paper-trading/issues/new?template=feature_request.yml)
 
-Before pasting logs, remove the API key, account data and ledger path. For usage questions about quote quota, keys and the trading calendar, see “Market data and API keys” above.
+贴日志前先删掉 API Key、账户数据与账本路径。行情额度、Key 与交易日历这类使用问题，先看上面的「行情与 API Key」。
 
-This project is open source under the [MIT](LICENSE) license. See [CHANGELOG.md](CHANGELOG.md) for changes.
+本项目以 [MIT](LICENSE) 许可开源。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
