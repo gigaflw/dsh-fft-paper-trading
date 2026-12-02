@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url'
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const client = readFileSync(join(ROOT, 'lib', 'client.js'), 'utf8')
-const README_EN = readFileSync(join(ROOT, 'README.md'), 'utf8')
-const README_ZH = readFileSync(join(ROOT, 'README.zh.md'), 'utf8')
+const README_ZH = readFileSync(join(ROOT, 'README.md'), 'utf8')
+const README_EN = readFileSync(join(ROOT, 'README.en.md'), 'utf8')
 const READMES = [README_EN, README_ZH]
 const TEMPLATE_DIR = join(ROOT, '.github', 'ISSUE_TEMPLATE')
 

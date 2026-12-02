@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Paper Trading",
-    "description": "A-share and commodity futures paper trading with a local ledger, batch orders and review."
+    "description": "A-share and commodity futures paper trading with a local ledger, batch orders and review; a built-in free data source, no API key required."
   }
 }
