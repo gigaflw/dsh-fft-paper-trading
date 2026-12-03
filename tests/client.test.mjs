@@ -225,7 +225,7 @@ test('browser bundle: the page surface fills the column, only the content is cap
   assert.ok(!css.includes('--ft-accent-warm-soft'), 'the soft tint must follow the painted palette, not the declared one')
   // Direction reads before quantity and shares one half-width row with it.
   assert.match(css, /\.pt-field-pair \{[^}]*grid-template-columns:repeat\(2, minmax\(0, 1fr\)\)/)
-  assert.match(source, /className: 'pt-span-2 pt-field-pair'[\s\S]{0,200}label: '方向'[\s\S]{0,400}数量（100 股整数倍）/)
+  assert.match(source, /className: 'pt-span-2 pt-field-pair'[\s\S]{0,200}label: '方向'[\s\S]{0,400}数量（100 股\/份整数倍）/)
   // Breakpoints follow the panel width (container queries), not the window.
   assert.match(css, /\.pt-root \{[^}]*container:paper-panel \/ inline-size/)
   assert.match(css, /\.pt-main \{[^}]*container:paper-main \/ inline-size/)

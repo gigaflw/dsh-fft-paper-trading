@@ -3,7 +3,7 @@
  * @module @dsh-ft/dsh-fft-paper-trading/contract/domain
  */
 
-import type { DataState, OrderType, OrderView, PositionView, Quote, SessionPhase, Side } from './common.js'
+import type { DataState, OrderType, OrderView, PositionView, PriceDecimals, Quote, SessionPhase, ShareUnit, Side } from './common.js'
 
 export interface PreviewView {
   symbol: string
@@ -19,6 +19,8 @@ export interface PreviewView {
   cashAfterCents: number
   availableQty: number
   maxBuyQty: number
+  unit: ShareUnit
+  priceDecimals: PriceDecimals
   quote?: Quote
   priceLimit?: PriceLimit
   session?: MarketStatus

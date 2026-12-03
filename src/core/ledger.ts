@@ -2,6 +2,7 @@ import type { PaperSettings } from '../contract.js'
 import { PAPER_LEDGER_VERSION } from '../contract.js'
 import type { AccountState, FillRecord, LedgerEvent, Order } from './types.js'
 import { normalizeSettings } from './settings.js'
+import { profileOf } from './instrument.js'
 
 export function emptyState(accountId: string): AccountState {
   return {
@@ -64,7 +65,7 @@ function applyFill(state: AccountState, fill: FillRecord): void {
   if (fill.side === 'buy') {
     state.cashCents -= amount + fees
     position.qty += fill.qty
-    if (!state.settings.enableT1) position.available += fill.qty
+    if (!state.settings.enableT1 || profileOf(fill.symbol).sameDaySellable) position.available += fill.qty
     position.costCents += amount + fees
     if (fill.name && !position.name) position.name = fill.name
     position.lastPrice = fill.price

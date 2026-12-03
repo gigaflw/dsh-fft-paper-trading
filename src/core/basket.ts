@@ -11,6 +11,7 @@
 import type { BasketIssue, BasketPlanRow, PaperSettings, Quote } from '../contract.js'
 import { amountCents, roundPrice } from './money.js'
 import { computeFees } from './fees.js'
+import { profileOf } from './instrument.js'
 import { isTradable, tryParseSymbol } from './symbol.js'
 
 /** v1 cap: a basket is read at a glance and quotes are fetched one by one. */
@@ -215,7 +216,7 @@ function planRow(row: BasketCsvRow, quote: Quote | undefined, budgetCents: numbe
     price,
     qty,
     amountCents: amount,
-    feesCents: computeFees(amount, 'buy', settings).totalCents,
+    feesCents: computeFees(amount, 'buy', settings, profileOf(row.symbol).feeClass).totalCents,
     status: 'ok',
   }
 }
@@ -252,7 +253,7 @@ function buyBackToBudget(rows: BasketPlanRow[], budgetCents: number, settings: P
     fullest.qty = qty
     fullest.amountCents = amount
     // A row trimmed to zero lots will not trade: no commission on zero notional.
-    fullest.feesCents = qty === 0 ? 0 : computeFees(amount, 'buy', settings).totalCents
+    fullest.feesCents = qty === 0 ? 0 : computeFees(amount, 'buy', settings, profileOf(fullest.symbol).feeClass).totalCents
     if (qty === 0) {
       fullest.status = 'zero_lot'
       fullest.warning = '为满足整批预算，已减至 0 手'

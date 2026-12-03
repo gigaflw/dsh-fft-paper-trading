@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatSymbol, requireStock, tryParseSymbol } from '../lib/core/symbol.js'
+import { formatSymbol, requireTradable, tryParseSymbol } from '../lib/core/symbol.js'
 
 function idOf(input) {
   const parsed = tryParseSymbol(input)
@@ -55,17 +55,21 @@ test('symbol: an exchange that cannot host the code is rejected, never guessed',
   assert.match(wrongBse.message, /不是沪市代码/)
 })
 
-test('symbol: only stocks are tradable', () => {
-  const index = requireStock('000001.SH')
+test('symbol: stocks and exchange-traded funds are tradable, indices and B shares are not', () => {
+  const index = requireTradable('000001.SH')
   assert.equal(index.ok, false)
   assert.equal(index.code, 'UNSUPPORTED_INSTRUMENT')
   assert.match(index.message, /指数/)
 
-  const fund = requireStock('510300.SH')
-  assert.equal(fund.ok, false)
-  assert.match(fund.message, /基金/)
+  const bShare = requireTradable('900901.SH')
+  assert.equal(bShare.ok, false)
+  assert.equal(bShare.code, 'UNSUPPORTED_INSTRUMENT')
 
-  const stock = requireStock('000001')
+  const fund = requireTradable('510300.SH')
+  assert.equal(fund.ok, true)
+  assert.equal(fund.symbol.id, '510300.SH')
+
+  const stock = requireTradable('000001')
   assert.equal(stock.ok, true)
   assert.equal(stock.symbol.id, '000001.SZ')
 })

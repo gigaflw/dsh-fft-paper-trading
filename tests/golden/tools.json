@@ -74,7 +74,8 @@
               "prevClose": 1440,
               "marketTs": "<ts>",
               "fetchedAt": "<ts>",
-              "source": "fake"
+              "source": "fake",
+              "priceDecimals": 2
             }
           ]
         }
@@ -105,6 +106,8 @@
           "cashAfterCents": 85491229,
           "availableQty": 0,
           "maxBuyQty": 600,
+          "unit": "股",
+          "priceDecimals": 2,
           "quote": {
             "symbol": "600519.SH",
             "name": "贵州茅台",
@@ -112,7 +115,8 @@
             "prevClose": 1440,
             "marketTs": "<ts>",
             "fetchedAt": "<ts>",
-            "source": "fake"
+            "source": "fake",
+            "priceDecimals": 2
           },
           "priceLimit": {
             "upper": 1584,
@@ -164,7 +168,9 @@
           "remainingQty": 0,
           "avgFillPrice": 1450.5,
           "amountCents": 14505000,
-          "feesCents": 3771
+          "feesCents": 3771,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -194,7 +200,9 @@
           "createdAt": "<mtime>",
           "updatedAt": "<mtime>",
           "filledQty": 0,
-          "remainingQty": 1000
+          "remainingQty": 1000,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -220,7 +228,9 @@
           "createdAt": "<mtime>",
           "updatedAt": "<mtime>",
           "filledQty": 0,
-          "remainingQty": 1000
+          "remainingQty": 1000,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },

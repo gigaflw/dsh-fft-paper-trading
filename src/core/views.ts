@@ -15,6 +15,7 @@ import { computeFees } from './fees.js'
 import { estimatePrice } from './risk.js'
 import { equityCents } from './engine.js'
 import { daysBetween } from './calendar.js'
+import { profileOf } from './instrument.js'
 import { priceLimitFor } from './price-limit.js'
 import type { AccountState, FillRecord, Order, Position } from './types.js'
 
@@ -22,6 +23,7 @@ export function toPositionView(position: Position): AccountView['positions'][num
   const avgCost = position.qty > 0 ? position.costCents / position.qty / 100 : 0
   const marketValueCents = position.lastPrice === undefined ? position.costCents : amountCents(position.lastPrice, position.qty)
   const unrealized = marketValueCents - position.costCents
+  const profile = profileOf(position.symbol, position.name)
   return {
     symbol: position.symbol,
     name: position.name,
@@ -32,11 +34,14 @@ export function toPositionView(position: Position): AccountView['positions'][num
     marketValueCents,
     unrealizedPnlCents: unrealized,
     unrealizedPnlPct: position.costCents > 0 ? unrealized / position.costCents : 0,
+    unit: profile.unit,
+    priceDecimals: profile.priceDecimals,
   }
 }
 
 export function toOrderView(order: Order): OrderView {
   const fill = order.fees === undefined ? undefined : order.fees.totalCents
+  const profile = profileOf(order.symbol, order.name)
   return {
     id: order.id,
     requestId: order.requestId,
@@ -58,10 +63,13 @@ export function toOrderView(order: Order): OrderView {
     note: order.note,
     amountCents: order.avgFillPrice === undefined ? undefined : amountCents(order.avgFillPrice, order.filledQty),
     feesCents: fill,
+    unit: profile.unit,
+    priceDecimals: profile.priceDecimals,
   }
 }
 
 export function toFillView(fill: FillRecord): FillView {
+  const profile = profileOf(fill.symbol, fill.name)
   return {
     id: fill.id,
     orderId: fill.orderId,
@@ -74,6 +82,8 @@ export function toFillView(fill: FillRecord): FillView {
     feesCents: fill.fees.totalCents,
     ts: fill.ts,
     tradeDate: fill.tradeDate,
+    unit: profile.unit,
+    priceDecimals: profile.priceDecimals,
   }
 }
 
@@ -126,7 +136,7 @@ export function toAccountView(state: AccountState): AccountView {
 }
 
 /** Largest 100-share lot affordable at `price`, fees and minimum commission included. */
-export function maxBuyQtyFor(cashCents: number, price: number, settings: PaperSettings): number {
+export function maxBuyQtyFor(cashCents: number, price: number, settings: PaperSettings, feeClass: 'stock' | 'fund' = 'stock'): number {
   if (!Number.isFinite(cashCents) || cashCents <= 0) return 0
   if (!Number.isFinite(price) || price <= 0) return 0
   const perShare = price * (1 + settings.commissionRate + settings.transferFeeRate)
@@ -135,7 +145,7 @@ export function maxBuyQtyFor(cashCents: number, price: number, settings: PaperSe
   // The minimum commission can make one more lot unaffordable; walk down.
   while (lots > 0) {
     const amount = amountCents(price, lots * 100)
-    if (amount + computeFees(amount, 'buy', settings).totalCents <= cashCents) break
+    if (amount + computeFees(amount, 'buy', settings, feeClass).totalCents <= cashCents) break
     lots -= 1
   }
   return Math.max(0, lots * 100)
@@ -148,9 +158,10 @@ export function previewOrder(
   settings: PaperSettings,
   session?: MarketStatus,
 ): PreviewView {
+  const profile = profileOf(draft.symbol, quote?.name)
   const price = estimatePrice(draft, quote) ?? 0
   const amount = amountCents(price, draft.qty)
-  const fees = computeFees(amount, draft.side, settings)
+  const fees = computeFees(amount, draft.side, settings, profile.feeClass)
   const priceLimit = priceLimitFor(draft.symbol, quote?.name, quote?.prevClose)
   const warnings: string[] = []
   if (quote === null && draft.type === 'market' && draft.price === undefined) {
@@ -160,7 +171,7 @@ export function previewOrder(
   // would trade at (last, or the manual reference).
   const checked = draft.type === 'limit' && draft.limitPrice !== undefined && draft.limitPrice > 0 ? draft.limitPrice : price
   if (priceLimit !== undefined && checked > 0 && (checked < priceLimit.lower || checked > priceLimit.upper)) {
-    warnings.push(`价格超出涨跌停范围 ${priceLimit.lower.toFixed(2)}–${priceLimit.upper.toFixed(2)}`)
+    warnings.push(`价格超出涨跌停范围 ${priceLimit.lower.toFixed(profile.priceDecimals)}–${priceLimit.upper.toFixed(profile.priceDecimals)}`)
   }
   if (session !== undefined && !session.canMatch) {
     warnings.push(draft.type === 'limit'
@@ -174,7 +185,7 @@ export function previewOrder(
     && Number.isFinite(quote.last) && quote.last > 0) {
     const crossed = draft.side === 'buy' ? quote.last <= draft.limitPrice : quote.last >= draft.limitPrice
     if (!crossed) {
-      warnings.push(`现价 ${quote.last.toFixed(2)} 未到限价 ${draft.limitPrice.toFixed(2)}，委托将挂单等待，金额按限价计`)
+      warnings.push(`现价 ${quote.last.toFixed(profile.priceDecimals)} 未到限价 ${draft.limitPrice.toFixed(profile.priceDecimals)}，委托将挂单等待，金额按限价计`)
     }
   }
   if (draft.side === 'sell') {
@@ -185,16 +196,16 @@ export function previewOrder(
       // T+1 locked. Naming the lock avoids reading "可卖 0" as a book error.
       const locked = position === undefined ? 0 : Math.max(0, position.qty - available)
       if (position !== undefined && locked > 0 && draft.qty <= position.qty) {
-        warnings.push(`T+1：当日买入的 ${locked} 股下一交易日可卖（当前可卖 ${available} 股）`)
+        warnings.push(`T+1：当日买入的 ${locked} ${profile.unit}下一交易日可卖（当前可卖 ${available} ${profile.unit}）`)
       } else {
-        warnings.push(`可卖不足：可卖 ${available} 股`)
+        warnings.push(`可卖不足：可卖 ${available} ${profile.unit}`)
       }
     }
   }
-  const maxBuyQty = draft.side === 'buy' ? maxBuyQtyFor(state.cashCents, price, settings) : 0
+  const maxBuyQty = draft.side === 'buy' ? maxBuyQtyFor(state.cashCents, price, settings, profile.feeClass) : 0
   const cashAfterCents = draft.side === 'buy' ? state.cashCents - amount - fees.totalCents : state.cashCents + amount - fees.totalCents
   if (draft.side === 'buy' && cashAfterCents < 0) {
-    warnings.push(`可用资金不足：最多可买 ${maxBuyQty} 股`)
+    warnings.push(`可用资金不足：最多可买 ${maxBuyQty} ${profile.unit}`)
   }
   return {
     symbol: draft.symbol,
@@ -210,9 +221,11 @@ export function previewOrder(
     cashAfterCents,
     availableQty: state.positions[draft.symbol]?.available ?? 0,
     maxBuyQty,
+    unit: profile.unit,
+    priceDecimals: profile.priceDecimals,
     // Rounding here keeps `preview.price === preview.quote.last` exact, which
     // is the same last price the fill will use.
-    quote: quote === null ? undefined : { ...quote, last: roundPrice(quote.last) },
+    quote: quote === null ? undefined : { ...quote, last: roundPrice(quote.last), priceDecimals: profile.priceDecimals },
     priceLimit,
     session,
     warnings,

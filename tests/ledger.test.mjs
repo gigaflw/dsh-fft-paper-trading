@@ -430,3 +430,58 @@ test('p1-1: prevClose is recovered from daily bars so price limits apply', async
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('etf: a fund order uses the fund fee schedule, tick and share unit', async () => {
+  const home = makeHome('etf-order')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    await service.account()
+
+    const order = await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+    assert.equal(order.status, 'filled')
+    assert.equal(order.fillPrice, 4.129)
+    assert.equal(order.unit, '份')
+    assert.equal(order.priceDecimals, 3)
+    // 4.129 × 1000 = 4129.00 元；commission is the 5 元 minimum, no stamp, no transfer.
+    assert.equal(order.feesCents, 500)
+
+    const account = await service.account()
+    const position = account.positions.find(item => item.symbol === '510300.SH')
+    assert.equal(position.qty, 1000)
+    assert.equal(position.available, 0, 'a stock ETF is T+1')
+    assert.equal(position.priceDecimals, 3)
+    assert.equal(position.unit, '份')
+
+    // A T+1 instrument rejects the same-day sell as an order event, not a throw.
+    const locked = await service.place({ symbol: '510300.SH', side: 'sell', type: 'market', qty: 1000 })
+    assert.equal(locked.status, 'rejected')
+    assert.match(locked.reason, /T1_LOCKED/)
+    assert.match(locked.reason, /份/)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('etf: a T+0 fund can be sold the same day, and its sell carries no stamp duty', async () => {
+  const home = makeHome('etf-t0')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    data.setQuote('511010.SH', 141.62, now.current.toISOString(), { name: '国债ETF', prevClose: 141.5 })
+    await service.account()
+
+    await service.place({ symbol: '511010.SH', side: 'buy', type: 'market', qty: 100 })
+    const position = (await service.account()).positions.find(item => item.symbol === '511010.SH')
+    assert.equal(position.available, 100, 'a bond ETF settles T+0')
+
+    const sell = await service.place({ symbol: '511010.SH', side: 'sell', type: 'market', qty: 100 })
+    assert.equal(sell.status, 'filled')
+    assert.equal(sell.feesCents, 500, 'commission only: no stamp duty, no transfer fee')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

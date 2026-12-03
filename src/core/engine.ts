@@ -4,6 +4,7 @@ import type { AccountState, DayOpened, DayPoint, FillRecord, LedgerEvent, Order,
 import { tradeDateOf } from './calendar.js'
 import { amountCents } from './money.js'
 import { computeFees } from './fees.js'
+import { profileOf } from './instrument.js'
 import { decideFill } from './matching.js'
 import { checkOrder } from './risk.js'
 import { applyEvent } from './ledger.js'
@@ -120,7 +121,7 @@ function makeFill(
     price,
     qty,
     amountCents: amount,
-    fees: computeFees(amount, order.side, settings),
+    fees: computeFees(amount, order.side, settings, profileOf(order.symbol).feeClass),
     ts,
     tradeDate: tradeDateOf(ts),
   }
@@ -252,7 +253,7 @@ export function tick(
     if (!decision.fill || decision.price === undefined) continue
     if (order.side === 'buy') {
       const amount = amountCents(decision.price, order.remainingQty)
-      const fees = computeFees(amount, 'buy', working.settings)
+      const fees = computeFees(amount, 'buy', working.settings, profileOf(order.symbol).feeClass)
       if (working.cashCents < amount + fees.totalCents) {
         append(working, events, { type: 'order.canceled', payload: { orderId: order.id, reason: 'insufficient_cash', at: ts } }, ts)
         notices.push(`${order.symbol} 挂单因资金不足取消`)

@@ -42,6 +42,11 @@
     // Amounts read as money: group thousands and always show two decimals.
     const amountFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const money = value => isFiniteNumber(value) ? amountFormat.format(value) : '—'
+    // Prices carry the instrument's own precision: stocks quote to 0.01 and
+    // exchange-traded funds to 0.001, so the server sends the decimals per row.
+    const price = (value, decimals = 2) => isFiniteNumber(value)
+      ? value.toLocaleString('zh-CN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+      : '—'
     const cents = value => isFiniteNumber(value) ? amountFormat.format(value / 100) : '—'
     const pct = value => isFiniteNumber(value) ? `${(value * 100).toFixed(2)}%` : '—'
     const signed = value => {

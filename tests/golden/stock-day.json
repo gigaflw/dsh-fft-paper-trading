@@ -66,6 +66,8 @@
           "cashAfterCents": 85491229,
           "availableQty": 0,
           "maxBuyQty": 600,
+          "unit": "股",
+          "priceDecimals": 2,
           "quote": {
             "symbol": "600519.SH",
             "name": "贵州茅台",
@@ -73,7 +75,8 @@
             "prevClose": 1440,
             "marketTs": "<ts>",
             "fetchedAt": "<ts>",
-            "source": "fake"
+            "source": "fake",
+            "priceDecimals": 2
           },
           "priceLimit": {
             "upper": 1584,
@@ -117,7 +120,9 @@
           "remainingQty": 0,
           "avgFillPrice": 1450.5,
           "amountCents": 14505000,
-          "feesCents": 3771
+          "feesCents": 3771,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -142,7 +147,9 @@
           "remainingQty": 0,
           "avgFillPrice": 1450.5,
           "amountCents": 14505000,
-          "feesCents": 3771
+          "feesCents": 3771,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -174,6 +181,8 @@
           "cashAfterCents": 79989799,
           "availableQty": 0,
           "maxBuyQty": 77600,
+          "unit": "股",
+          "priceDecimals": 2,
           "quote": {
             "symbol": "000001.SZ",
             "name": "平安银行",
@@ -181,7 +190,8 @@
             "prevClose": 11.2,
             "marketTs": "<ts>",
             "fetchedAt": "<ts>",
-            "source": "fake"
+            "source": "fake",
+            "priceDecimals": 2
           },
           "priceLimit": {
             "upper": 12.32,
@@ -223,7 +233,9 @@
           "createdAt": "<mtime>",
           "updatedAt": "<mtime>",
           "filledQty": 0,
-          "remainingQty": 5000
+          "remainingQty": 5000,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -284,7 +296,9 @@
               "remainingQty": 0,
               "avgFillPrice": 10.95,
               "amountCents": 5475000,
-              "feesCents": 1424
+              "feesCents": 1424,
+              "unit": "股",
+              "priceDecimals": 2
             }
           ],
           "expired": [],
@@ -329,7 +343,9 @@
           "createdAt": "<mtime>",
           "updatedAt": "<mtime>",
           "filledQty": 0,
-          "remainingQty": 100
+          "remainingQty": 100,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -351,7 +367,9 @@
           "createdAt": "<mtime>",
           "updatedAt": "<mtime>",
           "filledQty": 0,
-          "remainingQty": 100
+          "remainingQty": 100,
+          "unit": "股",
+          "priceDecimals": 2
         }
       }
     },
@@ -378,22 +396,26 @@
               "name": "平安银行",
               "qty": 5000,
               "available": 0,
-              "avgCost": 10.95,
+              "avgCost": 10.953,
               "lastPrice": 10.95,
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
-              "unrealizedPnlPct": -0.0002600236942939407
+              "unrealizedPnlPct": -0.0002600236942939407,
+              "unit": "股",
+              "priceDecimals": 2
             },
             {
               "symbol": "600519.SH",
               "name": "贵州茅台",
               "qty": 100,
               "available": 0,
-              "avgCost": 1450.88,
+              "avgCost": 1450.877,
               "lastPrice": 1450.5,
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
-              "unrealizedPnlPct": -0.0002599117457984553
+              "unrealizedPnlPct": -0.0002599117457984553,
+              "unit": "股",
+              "priceDecimals": 2
             }
           ],
           "settings": {
@@ -432,22 +454,26 @@
               "name": "平安银行",
               "qty": 5000,
               "available": 0,
-              "avgCost": 10.95,
+              "avgCost": 10.953,
               "lastPrice": 10.95,
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
-              "unrealizedPnlPct": -0.0002600236942939407
+              "unrealizedPnlPct": -0.0002600236942939407,
+              "unit": "股",
+              "priceDecimals": 2
             },
             {
               "symbol": "600519.SH",
               "name": "贵州茅台",
               "qty": 100,
               "available": 0,
-              "avgCost": 1450.88,
+              "avgCost": 1450.877,
               "lastPrice": 1450.5,
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
-              "unrealizedPnlPct": -0.0002599117457984553
+              "unrealizedPnlPct": -0.0002599117457984553,
+              "unit": "股",
+              "priceDecimals": 2
             }
           ],
           "settings": {
@@ -486,22 +512,26 @@
               "name": "平安银行",
               "qty": 5000,
               "available": 0,
-              "avgCost": 10.95,
+              "avgCost": 10.953,
               "lastPrice": 10.95,
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
-              "unrealizedPnlPct": -0.0002600236942939407
+              "unrealizedPnlPct": -0.0002600236942939407,
+              "unit": "股",
+              "priceDecimals": 2
             },
             {
               "symbol": "600519.SH",
               "name": "贵州茅台",
               "qty": 100,
               "available": 0,
-              "avgCost": 1450.88,
+              "avgCost": 1450.877,
               "lastPrice": 1450.5,
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
-              "unrealizedPnlPct": -0.0002599117457984553
+              "unrealizedPnlPct": -0.0002599117457984553,
+              "unit": "股",
+              "priceDecimals": 2
             }
           ],
           "settings": {
@@ -558,7 +588,9 @@
                 "qty": 100,
                 "available": 0,
                 "avgCost": 1450.8771,
-                "lastPrice": 1450.5
+                "lastPrice": 1450.5,
+                "unit": "股",
+                "priceDecimals": 2
               },
               {
                 "symbol": "000001.SZ",
@@ -566,7 +598,9 @@
                 "qty": 5000,
                 "available": 0,
                 "avgCost": 10.952848,
-                "lastPrice": 10.95
+                "lastPrice": 10.95,
+                "unit": "股",
+                "priceDecimals": 2
               }
             ],
             "gaps": {},
@@ -638,22 +672,26 @@
               "name": "平安银行",
               "qty": 5000,
               "available": 5000,
-              "avgCost": 10.95,
+              "avgCost": 10.953,
               "lastPrice": 10.95,
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
-              "unrealizedPnlPct": -0.0002600236942939407
+              "unrealizedPnlPct": -0.0002600236942939407,
+              "unit": "股",
+              "priceDecimals": 2
             },
             {
               "symbol": "600519.SH",
               "name": "贵州茅台",
               "qty": 100,
               "available": 100,
-              "avgCost": 1450.88,
+              "avgCost": 1450.877,
               "lastPrice": 1450.5,
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
-              "unrealizedPnlPct": -0.0002599117457984553
+              "unrealizedPnlPct": -0.0002599117457984553,
+              "unit": "股",
+              "priceDecimals": 2
             }
           ],
           "settings": {
@@ -688,7 +726,9 @@
             "createdAt": "<mtime>",
             "updatedAt": "<mtime>",
             "filledQty": 0,
-            "remainingQty": 100
+            "remainingQty": 100,
+            "unit": "股",
+            "priceDecimals": 2
           },
           {
             "id": "ord-2026-11-16-3",
@@ -707,7 +747,9 @@
             "remainingQty": 0,
             "avgFillPrice": 1450.5,
             "amountCents": 14505000,
-            "feesCents": 3771
+            "feesCents": 3771,
+            "unit": "股",
+            "priceDecimals": 2
           },
           {
             "id": "ord-2026-11-16-5",
@@ -727,7 +769,9 @@
             "remainingQty": 0,
             "avgFillPrice": 10.95,
             "amountCents": 5475000,
-            "feesCents": 1424
+            "feesCents": 1424,
+            "unit": "股",
+            "priceDecimals": 2
           }
         ]
       }

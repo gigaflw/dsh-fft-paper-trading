@@ -1,6 +1,7 @@
 import type { ErrorCode, OrderDraft, PaperSettings, Quote } from '../contract.js'
 import { amountCents, roundPrice } from './money.js'
 import { computeFees } from './fees.js'
+import { profileOf } from './instrument.js'
 import { isWithinLimit, priceLimitFor } from './price-limit.js'
 import type { AccountState } from './types.js'
 
@@ -45,6 +46,11 @@ export function checkOrder(
   if (state.blocked) return { ok: false, code: 'ACCOUNT_BLOCKED', message: '账户已因对账失败锁定，请检查后重置' }
   const symbol = draft.symbol?.trim()
   if (!symbol) return { ok: false, code: 'INVALID_SYMBOL', message: '缺少证券代码' }
+  // Backstop for every caller (basket, engine): the profile owns "can this
+  // instrument be traded at all", so a new class cannot skip the check by not
+  // going through the service's parser.
+  const profile = profileOf(symbol, quote?.name)
+  if (!profile.tradable) return { ok: false, code: 'UNSUPPORTED_INSTRUMENT', message: `${symbol} 不支持交易` }
   if (!Number.isInteger(draft.qty) || draft.qty <= 0) {
     return { ok: false, code: 'INVALID_QTY', message: '数量必须是正整数' }
   }
@@ -71,7 +77,7 @@ export function checkOrder(
 
   const amount = amountCents(price, draft.qty)
   if (draft.side === 'buy') {
-    const fees = computeFees(amount, 'buy', settings)
+    const fees = computeFees(amount, 'buy', settings, profile.feeClass)
     const needCents = amount + fees.totalCents
     if (state.cashCents < needCents) {
       // Name both numbers: "可用资金不足" alone leaves the user guessing
@@ -99,7 +105,7 @@ export function checkOrder(
       return {
         ok: false,
         code: position === undefined ? 'INSUFFICIENT_POSITION' : 'T1_LOCKED',
-        message: position === undefined ? '没有该持仓' : `可卖数量不足（可卖 ${sellable} 股）`,
+        message: position === undefined ? '没有该持仓' : `可卖数量不足（可卖 ${sellable} ${profile.unit}）`,
       }
     }
   }

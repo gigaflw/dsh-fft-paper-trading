@@ -22,6 +22,10 @@ export const PAPER_MAX_BODY_BYTES = 256 * 1024
 export const PAPER_LEDGER_VERSION = 4
 
 export type Side = 'buy' | 'sell'
+/** Share unit printed next to a quantity: stocks are 股, exchange-traded funds are 份. */
+export type ShareUnit = '股' | '份'
+/** Display decimals for a price: stocks quote to 0.01, exchange-traded funds to 0.001. */
+export type PriceDecimals = 2 | 3
 export type OrderType = 'market' | 'limit'
 export type OrderStatus = 'queued' | 'pending' | 'partially_filled' | 'filled' | 'canceled' | 'rejected' | 'expired'
 export type DataState = 'ok' | 'stale' | 'denied' | 'failed'
@@ -72,6 +76,8 @@ export interface Quote {
   st?: boolean
   status?: string
   source?: string
+  /** Display decimals for this instrument's price; absent means 2. */
+  priceDecimals?: PriceDecimals
 }
 
 export interface Bar {
@@ -118,6 +124,8 @@ export interface OrderView {
   avgFillPrice?: number
   amountCents?: number
   feesCents?: number
+  unit: ShareUnit
+  priceDecimals: PriceDecimals
 }
 
 export interface FillView {
@@ -133,6 +141,8 @@ export interface FillView {
   feesCents: number
   ts: string
   tradeDate: string
+  unit: ShareUnit
+  priceDecimals: PriceDecimals
 }
 
 export interface PositionView {
@@ -146,6 +156,8 @@ export interface PositionView {
   marketValueCents?: number
   unrealizedPnlCents?: number
   unrealizedPnlPct?: number
+  unit: ShareUnit
+  priceDecimals: PriceDecimals
 }
 
 export interface AccountView {

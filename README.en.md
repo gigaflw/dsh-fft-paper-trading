@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@dsh-ft/dsh-fft-paper-trading)](https://www.npmjs.com/package/@dsh-ft/dsh-fft-paper-trading)
 [![license](https://img.shields.io/npm/l/@dsh-ft/dsh-fft-paper-trading)](LICENSE)
 
-Open an A-share / commodity futures account in DeepSeek Harness without opening a brokerage account, with a built-in free data source
+Open an A-share, exchange-traded fund or commodity futures account in DeepSeek Harness without opening a brokerage account, with a built-in free data source
 
 ![Trade page: fill in symbol, side and quantity, and the cost and post-trade cash are computed as you type; the K-line chart stays on the right](assets/screenshots/trade.jpg)
 
@@ -74,6 +74,7 @@ The panel header shows the data-source state (live / free / unavailable / invali
 ## Simulation rules and scope
 
 - **Stocks**: a market order fills once at the latest price, with no partial fills; a limit order rests only if it does not cross and is valid for the day. Price limits, trading halts, T+1 sellable quantity and commission / stamp duty / transfer fee are simulated per A-share rules; when quotes are missing you can order with a reference price. Orders placed outside continuous trading are accepted and queued: they fill at the next session's price.
+- **Exchange-traded funds**: ETFs, LOFs and closed-end funds (including REITs) trade by share in 100-share lots like stocks; no stamp duty and no transfer fee; bond / money-market / cross-border / gold ETFs are T+0, stock ETFs stay T+1.
 - **Futures**: commodity futures only (SHFE / INE / DCE / CZCE / GFEX), and orders are accepted only during the day session (09:00–11:30, 13:30–15:00). Positions settle at the closing price at 15:30 and go through the risk check. Night sessions, index and treasury futures, delivery and rollover are out of scope for this release.
 - **Scope**: no live trading, no margin trading or securities lending, no options, no Hong Kong / US stocks, and no strategy backtesting.
 

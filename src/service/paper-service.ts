@@ -30,7 +30,8 @@ import { todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
 import { allocateBasket, parseBasketCsv } from '../core/basket.js'
-import { requireStock, tryParseSymbol, type ListedSymbol } from '../core/symbol.js'
+import { requireTradable, tryParseSymbol, type ListedSymbol } from '../core/symbol.js'
+import { profileOf } from '../core/instrument.js'
 import { computeFees } from '../core/fees.js'
 import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
@@ -185,9 +186,9 @@ export class PaperService {
     return parsed.symbol
   }
 
-  /** Parse a symbol that must be an A-share stock; indices and funds cannot trade. */
-  private identifyStock(symbol: string): ListedSymbol {
-    const parsed = requireStock(symbol)
+  /** Parse a symbol that must be tradable; indices and B shares cannot trade. */
+  private identifyTradable(symbol: string): ListedSymbol {
+    const parsed = requireTradable(symbol)
     if (!parsed.ok) throw new PaperError(parsed.code, parsed.message)
     return parsed.symbol
   }
@@ -462,7 +463,7 @@ export class PaperService {
   }
 
   async preview(input: OrderDraft): Promise<PreviewView> {
-    const draft = { ...input, symbol: this.identifyStock(input.symbol).id }
+    const draft = { ...input, symbol: this.identifyTradable(input.symbol).id }
     const state = await this.sync()
     const quote = await this.quoteFor(draft)
     // A limit order without a usable price is an unfinished draft, not a
@@ -477,7 +478,7 @@ export class PaperService {
 
   async place(input: OrderDraft, requestId: string = randomUUID()): Promise<OrderView> {
     this.assertUnlocked()
-    const draft = { ...input, symbol: this.identifyStock(input.symbol).id }
+    const draft = { ...input, symbol: this.identifyTradable(input.symbol).id }
     const state = await this.sync()
     // A locked account must answer with the lock (and its reason) even when the
     // order would also fail the session gate; the repair path comes first.
@@ -644,7 +645,7 @@ export class PaperService {
         tradeDate,
       )
       if (!check.ok) throw this.basketRejection(row.symbol, check.code, check.message)
-      totalCostCents += check.amountCents + computeFees(check.amountCents, 'buy', state.settings).totalCents
+      totalCostCents += check.amountCents + computeFees(check.amountCents, 'buy', state.settings, profileOf(row.symbol).feeClass).totalCents
     }
     if (totalCostCents > state.cashCents) {
       throw new PaperError(
@@ -700,7 +701,7 @@ export class PaperService {
     for (const row of rows) {
       const raw = typeof row.symbol === 'string' ? row.symbol.trim() : ''
       if (raw === '') throw new PaperError('INVALID_ARGUMENT', '证券代码不能为空')
-      const symbol = this.identifyStock(raw).id
+      const symbol = this.identifyTradable(raw).id
       if (seen.has(symbol)) throw new PaperError('INVALID_ARGUMENT', `证券代码重复：${symbol}`)
       seen.add(symbol)
       if (!Number.isInteger(row.qty) || row.qty <= 0) {
@@ -816,7 +817,14 @@ export class PaperService {
 
   async quote(symbols: string[]): Promise<QuoteResult> {
     const ids = symbols.map(symbol => this.identify(symbol).id)
-    return this.sanitiseDataNotice(await this.fetchQuotes(ids), '行情暂不可用') as QuoteResult
+    const result = await this.fetchQuotes(ids)
+    // The panel prints the price with the instrument's own precision, so the
+    // quote carries it instead of the client re-deriving the class.
+    const withDecimals: QuoteResult = {
+      ...result,
+      quotes: result.quotes.map(quote => ({ ...quote, priceDecimals: profileOf(quote.symbol, quote.name).priceDecimals })),
+    }
+    return this.sanitiseDataNotice(withDecimals, '行情暂不可用') as QuoteResult
   }
 
   async dailyBars(symbol: string, limit = 60): Promise<BarsResult> {
@@ -993,14 +1001,19 @@ export class PaperService {
         dayPnl: (point.equityCents - previous - (flowByDate.get(point.date) ?? 0)) / 100,
         fees: (point.feesCents ?? 0) / 100,
         available: point.positions?.reduce((sum, position) => sum + position.available, 0) ?? 0,
-        positions: (point.positions ?? []).map(position => ({
-          symbol: position.symbol,
-          name: position.name,
-          qty: position.qty,
-          available: position.available,
-          avgCost: position.qty > 0 ? position.costCents / position.qty / 100 : 0,
-          lastPrice: position.lastPrice,
-        })),
+        positions: (point.positions ?? []).map(position => {
+          const profile = profileOf(position.symbol, position.name)
+          return {
+            symbol: position.symbol,
+            name: position.name,
+            qty: position.qty,
+            available: position.available,
+            avgCost: position.qty > 0 ? position.costCents / position.qty / 100 : 0,
+            lastPrice: position.lastPrice,
+            unit: profile.unit,
+            priceDecimals: profile.priceDecimals,
+          }
+        }),
         gaps: point.gaps ?? {},
         closeSource: point.closeSource ?? 'missing',
       })

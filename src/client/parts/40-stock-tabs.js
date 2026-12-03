@@ -35,7 +35,7 @@
                     h('button', { key, 'data-active': form.side === key, onClick: () => setForm(prev => ({ ...prev, side: key })) }, label),
                   ),
                 )),
-                h(Field, { label: '数量（100 股整数倍）' }, h(DebouncedNumber, {
+                h(Field, { label: '数量（100 股/份整数倍）' }, h(DebouncedNumber, {
                   value: form.qty, min: 0, step: 100,
                   onChange: value => setForm(prev => ({ ...prev, qty: value })),
                 })),
@@ -55,7 +55,7 @@
                 quote
                   ? h('div', { className: 'pt-quote' },
                     h('span', null, symbolText(quote)),
-                    h('span', null, `${quote.source === 'daily-bar' ? '收盘' : '现价'} ${money(quote.last)}`),
+                    h('span', null, `${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}`),
                     h('span', { className: 'pt-note' }, quoteUpdateText(quote)),
                     h('span', { className: 'pt-note' }, `来源 ${quoteSourceText(quote)}`),
                     quoteNotice !== '' && preview === null ? h('span', { className: 'pt-note' }, quoteNotice) : null,
@@ -71,7 +71,7 @@
             h('div', { className: 'pt-preview-pane' },
               h('div', { className: 'pt-card-title', style: { marginBottom: 6 } }, '预览'),
               preview ? (preview.price > 0 ? h('div', { className: 'pt-preview' },
-                h('div', null, h('span', null, '预估成交价'), h('span', null, money(preview.price))),
+                h('div', null, h('span', null, '预估成交价'), h('span', null, price(preview.price, preview.priceDecimals))),
                 h('div', null, h('span', null, '金额'), h('span', null, cents(preview.amountCents))),
                 h('div', null, h('span', null, '佣金'), h('span', null, cents(preview.commissionCents))),
                 h('div', null, h('span', null, '印花税'), h('span', null, cents(preview.stampCents))),
@@ -79,7 +79,7 @@
                 h('div', null, h('span', null, '成交后现金'),
                   h('span', { className: preview.cashAfterCents < 0 ? 'pt-risk-high' : undefined }, cents(preview.cashAfterCents)),
                 ),
-                h('div', null, h('span', null, '最多可买'), h('span', null, `${count(preview.maxBuyQty)} 股`)),
+                h('div', null, h('span', null, '最多可买'), h('span', null, `${count(preview.maxBuyQty)} ${preview.unit}`)),
                 previewState === 'loading' ? h('div', { className: 'pt-note' }, '计算中…') : null,
                 preview.warnings.length > 0 ? h('div', { className: 'pt-warn' }, preview.warnings.join('；')) : null,
                 previewState === 'error' && previewError !== '' ? h('div', { className: 'pt-warn' }, previewError) : null,
@@ -95,8 +95,8 @@
             h('div', { className: 'pt-ticket-meta' },
               h('span', { className: 'pt-note' },
                 form.side === 'sell'
-                  ? `可用 ${money(account.cash)}${preview ? ` · 可卖 ${count(preview.availableQty)} 股` : ''}`
-                  : `可用 ${money(account.cash)}${preview ? ` · 最多可买 ${maxBuy} 股` : ''}`,
+                  ? `可用 ${money(account.cash)}${preview ? ` · 可卖 ${count(preview.availableQty)} ${preview.unit}` : ''}`
+                  : `可用 ${money(account.cash)}${preview ? ` · 最多可买 ${maxBuy} ${preview.unit}` : ''}`,
               ),
             ),
             receipt ? h(ReceiptLine, { receipt }) : null,
@@ -132,8 +132,8 @@
                   h('td', null, position.name ?? '—'),
                   h('td', null, count(position.qty)),
                   h('td', null, count(position.available)),
-                  h('td', null, money(position.avgCost)),
-                  h('td', null, money(position.lastPrice)),
+                  h('td', null, price(position.avgCost, position.priceDecimals)),
+                  h('td', null, price(position.lastPrice, position.priceDecimals)),
                   h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
                   h('td', null, h('button', {
                     className: 'pt-btn', onClick: () => onSell(position), disabled: !(position.available > 0),
@@ -153,7 +153,7 @@
                   h('td', null, order.side === 'buy' ? '买' : '卖'),
                   h('td', null, order.type === 'limit' ? '限价' : '市价'),
                   h('td', null, count(order.qty)),
-                  h('td', null, order.limitPrice === undefined ? '—' : money(order.limitPrice)),
+                  h('td', null, order.limitPrice === undefined ? '—' : price(order.limitPrice, order.priceDecimals)),
                   h('td', null, STATUS_TEXT[order.status] ?? order.status),
                   h('td', null, h('button', { className: 'pt-btn', onClick: () => onCancel(order.id), disabled: busy }, '撤单')),
                 ))),
@@ -174,7 +174,7 @@
       const side = order.side === 'buy' ? '买入' : '卖出'
       if (order.status === 'rejected') {
         return h('div', { className: 'pt-receipt', 'data-state': 'rejected', title: order.reason || undefined },
-          `拒绝：${side} ${symbol} ${count(order.qty)} 股 · ${reasonText(order.reason) || '未通过风控'}`,
+          `拒绝：${side} ${symbol} ${count(order.qty)} ${order.unit} · ${reasonText(order.reason) || '未通过风控'}`,
         )
       }
       if (order.status === 'filled') {
@@ -183,14 +183,14 @@
         const amount = fill ? fill.amountCents : order.amountCents
         const fees = fill ? fill.feesCents : order.feesCents
         return h('div', { className: 'pt-receipt', 'data-state': 'filled', title: order.id },
-          `成交：${side} ${symbol} ${count(qty)} 股 · 价 ${money(price)} · 金额 ${cents(amount)} · 费用 ${cents(fees)} · 成交后现金 ${money(cash)} · 单 ${order.id}`,
+          `成交：${side} ${symbol} ${count(qty)} ${order.unit} · 价 ${price(price, order.priceDecimals)} · 金额 ${cents(amount)} · 费用 ${cents(fees)} · 成交后现金 ${money(cash)} · 单 ${order.id}`,
         )
       }
       const pendingText = order.status === 'queued'
         ? '当前时段不撮合，已受理为下一交易时段开盘委托'
         : '现价未穿越，成交前一直挂单'
       return h('div', { className: 'pt-receipt', 'data-state': 'resting', title: order.id },
-        `挂单：${side} ${symbol} ${count(order.qty)} 股${order.limitPrice === undefined ? '' : ` @ ${money(order.limitPrice)}`} · ${pendingText} · 单 ${order.id}`,
+        `挂单：${side} ${symbol} ${count(order.qty)} ${order.unit}${order.limitPrice === undefined ? '' : ` @ ${price(order.limitPrice, order.priceDecimals)}`} · ${pendingText} · 单 ${order.id}`,
       )
     }
 
@@ -288,8 +288,8 @@
           h('td', null, position.name ?? '—'),
           h('td', null, count(position.qty)),
           h('td', null, count(position.available)),
-          h('td', null, money(position.avgCost)),
-          h('td', null, money(position.lastPrice)),
+          h('td', null, price(position.avgCost, position.priceDecimals)),
+          h('td', null, price(position.lastPrice, position.priceDecimals)),
           h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
           h('td', null, h('button', {
             className: 'pt-btn',
@@ -312,7 +312,7 @@
               h('td', null, order.side === 'buy' ? '买' : '卖'),
               h('td', null, order.type === 'limit' ? '限价' : '市价'),
               h('td', null, count(order.qty)),
-              h('td', null, order.limitPrice === undefined ? '—' : money(order.limitPrice)),
+              h('td', null, order.limitPrice === undefined ? '—' : price(order.limitPrice, order.priceDecimals)),
               h('td', null, STATUS_TEXT[order.status] ?? order.status),
               h('td', { title: order.note ?? undefined }, order.note === undefined ? '' : h('span', { className: 'pt-note-cell' }, order.note)),
               h('td', null, h('button', { className: 'pt-btn', onClick: () => onCancel(order.id), disabled: busy }, '撤单')),
@@ -331,9 +331,9 @@
               h('td', null, order.symbol),
               h('td', null, order.side === 'buy' ? '买' : '卖'),
               h('td', null, count(order.qty)),
-              h('td', null, order.limitPrice === undefined ? '—' : money(order.limitPrice)),
+              h('td', null, order.limitPrice === undefined ? '—' : price(order.limitPrice, order.priceDecimals)),
               h('td', null, STATUS_TEXT[order.status] ?? order.status),
-              h('td', null, order.fillPrice === undefined ? '—' : money(order.fillPrice)),
+              h('td', null, order.fillPrice === undefined ? '—' : price(order.fillPrice, order.priceDecimals)),
               h('td', { title: order.reason ?? undefined }, reasonText(order.reason)),
               h('td', { title: order.note ?? undefined }, order.note === undefined ? '' : h('span', { className: 'pt-note-cell' }, order.note)),
             ))),
@@ -368,7 +368,7 @@
                 h('td', null, trade.symbol),
                 h('td', null, trade.side === 'buy' ? '买' : '卖'),
                 h('td', null, count(trade.qty)),
-                h('td', null, money(trade.price)),
+                h('td', null, price(trade.price, trade.priceDecimals)),
                 h('td', null, cents(trade.amountCents)),
                 h('td', null, cents(trade.feesCents)),
               ))),
@@ -631,7 +631,7 @@
               h('td', null, row.symbol),
               h('td', null, row.order ? STATUS_TEXT[row.order.status] ?? row.order.status : '拒绝'),
               h('td', null, count(row.order ? row.order.qty : undefined)),
-              h('td', null, row.order && row.order.fillPrice !== undefined ? money(row.order.fillPrice) : '—'),
+              h('td', null, row.order && row.order.fillPrice !== undefined ? price(row.order.fillPrice, row.order.priceDecimals) : '—'),
               h('td', { title: row.error ?? row.order?.reason ?? undefined }, reasonText(row.error ?? row.order?.reason)),
             ))),
           ),

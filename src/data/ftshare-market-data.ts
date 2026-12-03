@@ -30,6 +30,14 @@ interface Mapping {
 const DEFAULT_QUOTE_TOOLS = ['ft_v4_stock_realtime_day_kline', 'ft_v1_stock_candlesticks']
 
 const DEFAULT_KLINE_TOOLS = ['ft_v1_stock_candlesticks', 'ft_v2_stock_candlesticks_batch']
+/**
+ * Exchange-traded funds have their own K-line interface: the stock endpoints
+ * answer `are not A-share stocks`, and the ETF one takes a time window instead
+ * of a bar count. Routing by instrument class is the adapter's job.
+ */
+const ETF_KLINE_TOOL = 'ft_v1_etf_candlesticks'
+/** Every bar interface the adapter knows; all of them end in `candlesticks`. */
+const isBarsTool = (tool: string): boolean => tool.includes('candlesticks')
 const INTERVAL_UNITS = ['day', 'Day']
 
 /**
@@ -218,6 +226,42 @@ export class FtshareMarketData implements MarketDataPort {
     }
   }
 
+  /** Bar interfaces for one instrument class; the stock list never names an ETF. */
+  private klineToolsFor(kind: string): string[] {
+    if (kind !== 'fund') return this.klineTools
+    return [...new Set(this.klineTools.map(tool => isBarsTool(tool) ? ETF_KLINE_TOOL : tool))]
+  }
+
+  /** Quote candidates for one instrument class, with the bar fallback re-routed. */
+  private quoteToolsFor(kind: string): string[] {
+    if (kind !== 'fund') return this.quoteTools
+    return [...new Set(this.quoteTools.map(tool => isBarsTool(tool) ? ETF_KLINE_TOOL : tool))]
+  }
+
+  /**
+   * Arguments for one bar interface.
+   *
+   * The ETF endpoint wants `since_ts_millis` + `until_ts_millis` and caps the
+   * window at 12 natural months, so a bar count is converted to a day span with
+   * room for weekends; callers still slice to the requested `limit`.
+   */
+  private klineArgs(tool: string, apiSymbol: string, limit: number, interval: string): Record<string, unknown> {
+    const until = Date.now()
+    if (tool === ETF_KLINE_TOOL) {
+      const spanDays = Math.min(Math.max(limit * 3, 14), 360)
+      return {
+        symbol: apiSymbol,
+        interval_unit: interval,
+        since_ts_millis: until - spanDays * 86_400_000,
+        until_ts_millis: until,
+      }
+    }
+    if (tool === 'ft_v2_stock_candlesticks_batch') {
+      return { symbols: [apiSymbol], interval_unit: interval, limit, until_ts_millis: until }
+    }
+    return { symbol: apiSymbol, interval_unit: interval, limit, until_ts_millis: until }
+  }
+
   private async quoteFor(symbol: string): Promise<QuoteResult> {
     const parsed = tryParseSymbol(symbol)
     if (!parsed.ok) return { state: 'failed', quotes: [], notice: parsed.message }
@@ -225,16 +269,11 @@ export class FtshareMarketData implements MarketDataPort {
     const known = await this.available()
     const notices: string[] = []
     const codes: string[] = []
-    for (const tool of this.quoteTools) {
+    for (const tool of this.quoteToolsFor(parsed.symbol.kind)) {
       if (known !== undefined && !known.has(tool)) continue
-      if (tool === 'ft_v1_stock_candlesticks' || tool === 'ft_v2_stock_candlesticks_batch') {
+      if (isBarsTool(tool)) {
         for (const interval of INTERVAL_UNITS) {
-          const result = await this.call(tool, {
-            symbol: apiSymbol,
-            interval_unit: interval,
-            limit: 2,
-            until_ts_millis: Date.now(),
-          })
+          const result = await this.call(tool, this.klineArgs(tool, apiSymbol, 2, interval))
           if (result.rows.length > 0) {
             const quote = this.toQuote(parsed.symbol.id, result.rows[result.rows.length - 1], DAILY_BAR_SOURCE)
             if (quote !== undefined) return { state: 'ok', quotes: [quote] }
@@ -356,13 +395,10 @@ export class FtshareMarketData implements MarketDataPort {
     const known = await this.available()
     const notices: string[] = []
     const codes: string[] = []
-    for (const tool of this.klineTools) {
+    for (const tool of this.klineToolsFor(parsed.symbol.kind)) {
       if (known !== undefined && !known.has(tool)) continue
       for (const interval of INTERVAL_UNITS) {
-        const args = tool === 'ft_v2_stock_candlesticks_batch'
-          ? { symbols: [apiSymbol], interval_unit: interval, limit, until_ts_millis: Date.now() }
-          : { symbol: apiSymbol, interval_unit: interval, limit, until_ts_millis: Date.now() }
-        const result = await this.call(tool, args)
+        const result = await this.call(tool, this.klineArgs(tool, apiSymbol, limit, interval))
         if (result.rows.length > 0) {
           const bars = result.rows.map(row => this.toBar(row)).filter((bar): bar is Bar => bar !== undefined)
           if (bars.length > 0) {

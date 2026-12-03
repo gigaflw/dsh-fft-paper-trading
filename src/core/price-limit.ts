@@ -1,31 +1,25 @@
 import type { Bar, PriceLimit } from '../contract.js'
 import { tradeDateOf } from './calendar.js'
-import { roundPrice } from './money.js'
-import { boardOf, tryParseSymbol } from './symbol.js'
+import { profileOf } from './instrument.js'
+import { roundPriceTo } from './money.js'
 
-/** Board ratio from the canonical symbol / ST marker; configurable in one place. */
-export function limitRatioFor(symbol: string, name?: string): number {
-  const label = String(name ?? '').toUpperCase()
-  if (label.startsWith('*ST') || label.startsWith('ST') || label.startsWith('S*ST') || label.startsWith('SST')) return 0.05
-  const parsed = tryParseSymbol(symbol)
-  if (!parsed.ok) return 0.10
-  switch (boardOf(parsed.symbol)) {
-    case 'star':
-    case 'chi_next':
-      return 0.20
-    case 'bjse':
-      return 0.30
-    default:
-      return 0.10
-  }
-}
-
+/**
+ * Price limit band from the instrument profile.
+ *
+ * The ratio lives in `core/instrument` so a fund is not forced through the
+ * stock board table. Without a previous close the band is unknown, and the
+ * caller treats that as "no limit" rather than guessing one.
+ */
 export function priceLimitFor(symbol: string, name: string | undefined, prevClose: number | undefined): PriceLimit | undefined {
   if (prevClose === undefined || !Number.isFinite(prevClose) || prevClose <= 0) return undefined
-  const ratio = limitRatioFor(symbol, name)
+  const profile = profileOf(symbol, name)
+  const ratio = profile.priceLimitRatio
+  // The band follows the instrument's tick: a stock limit is a cent, a fund's
+  // is a thousandth. Rounding every band to 0.001 would quietly widen a stock's
+  // ceiling by up to half a cent.
   return {
-    upper: roundPrice(prevClose * (1 + ratio)),
-    lower: roundPrice(prevClose * (1 - ratio)),
+    upper: roundPriceTo(prevClose * (1 + ratio), profile.priceDecimals),
+    lower: roundPriceTo(prevClose * (1 - ratio), profile.priceDecimals),
     ratio,
     source: 'prev-close',
   }

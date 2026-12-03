@@ -206,3 +206,37 @@ test('ftshare adapter: an unreadable tool list must not hide every quote', async
   assert.equal(quote.quotes[0].last, 10.5)
   assert.ok(calls.some(call => call.tool === 'ft_v4_stock_realtime_day_kline'))
 })
+
+test('ftshare adapter: funds route to the ETF bar interface, stocks do not', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [
+        { tool: 'ft_v4_stock_realtime_day_kline' },
+        { tool: 'ft_v1_stock_candlesticks' },
+        { tool: 'ft_v1_etf_candlesticks' },
+      ]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      const close = tool === 'ft_v1_etf_candlesticks' ? '4.129' : '10.5'
+      return { ok: true, state: 'available', rows: [{ close, ts_millis: 1_760_000_000_000 }] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+
+  const fund = await data.dailyBars('510300.SH', 20)
+  assert.equal(fund.state, 'ok')
+  assert.equal(fund.bars[0].close, 4.129)
+  const etfCall = calls.find(call => call.tool === 'ft_v1_etf_candlesticks')
+  assert.ok(etfCall, 'the ETF interface must serve a fund')
+  // The ETF interface has no bar-count argument: it takes a window.
+  assert.equal(etfCall.args.symbol, '510300.SH')
+  assert.ok(etfCall.args.since_ts_millis < etfCall.args.until_ts_millis)
+  assert.ok(!calls.some(call => call.tool === 'ft_v1_stock_candlesticks'))
+
+  calls.length = 0
+  await data.dailyBars('600519.SH', 20)
+  assert.ok(calls.some(call => call.tool === 'ft_v1_stock_candlesticks'))
+  assert.ok(!calls.some(call => call.tool === 'ft_v1_etf_candlesticks'))
+})

@@ -9,7 +9,8 @@
  *
  * Bare six-digit input is resolved through the *stock* namespace first
  * (`000001` → `000001.SZ`); an index or a fund always needs its suffix
- * (`000001.SH`, `510300.SH`). Only stocks are tradable.
+ * (`000001.SH`, `510300.SH`). Stocks and exchange-listed funds are tradable;
+ * indices and B shares are not.
  * @module @dsh-ft/dsh-fft-paper-trading/core/symbol
  */
 
@@ -175,18 +176,19 @@ export function tryParseSymbol(input: unknown): SymbolResult {
   return problem('INVALID_SYMBOL', `代码格式应为 600519 或 600519.SH，收到 ${input}`)
 }
 
-/** Parse and require a tradable A-share stock. */
-export function requireStock(input: unknown): SymbolResult {
+/** Parse and require an instrument that can be traded on-exchange. */
+export function requireTradable(input: unknown): SymbolResult {
   const parsed = tryParseSymbol(input)
   if (!parsed.ok) return parsed
-  if (parsed.symbol.kind !== 'stock') {
+  if (!isTradable(parsed.symbol)) {
     return problem('UNSUPPORTED_INSTRUMENT', `${parsed.symbol.id} 是${KIND_TEXT[parsed.symbol.kind]}，不支持交易`)
   }
   return parsed
 }
 
+/** Stocks and exchange-listed funds trade; indices and B shares do not. */
 export function isTradable(symbol: ListedSymbol): boolean {
-  return symbol.kind === 'stock'
+  return symbol.kind === 'stock' || symbol.kind === 'fund'
 }
 
 /** Board of a tradable stock; `main` for anything the ranges do not name. */
