@@ -59,6 +59,8 @@ export interface PaperSettings {
   transferFeeRate: number
   enableT1: boolean
   maxOrderNotionalCents: number
+  /** Annual interest paid on idle cash, as a decimal (0.017 = 1.7%). 0 turns it off. */
+  cashAnnualRate: number
 }
 
 export const DEFAULT_SETTINGS: PaperSettings = {
@@ -71,6 +73,9 @@ export const DEFAULT_SETTINGS: PaperSettings = {
   transferFeeRate: 0.00001,
   enableT1: true,
   maxOrderNotionalCents: 0,
+  // Off by default: a paper account that silently grows cash would make every
+  // buy/sell comparison wrong for users who never asked for interest.
+  cashAnnualRate: 0,
 }
 
 export interface Quote {

@@ -19,6 +19,7 @@ export function emptyState(accountId: string): AccountState {
       transferFeeRate: 0,
       enableT1: true,
       maxOrderNotionalCents: 0,
+      cashAnnualRate: 0,
     },
     positions: {},
     orders: {},

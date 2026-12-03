@@ -47,6 +47,7 @@ const param = {
   note: { type: 'string', description: '备注，最多 120 字' },
   period: { type: 'string', description: '复盘区间：7d、30d、all' },
   reset: { type: 'boolean', description: '是否重置账户' },
+  cashAnnualRate: { type: 'number', description: '重置时的现金年利率（小数，0.017 = 1.7%），不填沿用原值' },
   confirm: { type: 'boolean', description: '重置时必须为 true' },
   initialCash: { type: 'number', description: '重置时的初始资金（元），不填沿用当前设置' },
   account: { type: 'string', description: '账户名或 id；不传用默认账户。账户重名时必须用 id（先 paper_account list 查）' },
@@ -60,7 +61,7 @@ function required<T extends ValueSchemaSpec>(property: T): T & { required: true 
   return { ...property, required: true }
 }
 
-const accountParameters = { account: param.account, reset: param.reset, confirm: param.confirm, initialCash: param.initialCash } satisfies ParameterSchemaSpec
+const accountParameters = { account: param.account, reset: param.reset, confirm: param.confirm, initialCash: param.initialCash, cashAnnualRate: param.cashAnnualRate } satisfies ParameterSchemaSpec
 const marketParameters = { action: param.action, query: param.query, limit: param.limit } satisfies ParameterSchemaSpec
 const quoteParameters = { symbol: param.symbol, symbols: param.symbols } satisfies ParameterSchemaSpec
 const previewParameters = {
@@ -132,8 +133,9 @@ export function registerPaperTools(tools: ToolsLike, target: PaperService | Serv
       try {
         const service = await resolve(accountOf(input))
         const startingCash = typeof input.initialCash === 'number' ? Math.round(input.initialCash * 100) : undefined
+        const cashAnnualRate = typeof input.cashAnnualRate === 'number' ? input.cashAnnualRate : undefined
         const account = input.reset === true
-          ? await service.reset(input.confirm === true, startingCash)
+          ? await service.reset(input.confirm === true, startingCash, cashAnnualRate)
           : await service.account()
         const [orders, trades] = await Promise.all([service.orders(), service.trades()])
         const pending = orders.filter(order => order.status === 'pending' || order.status === 'queued' || order.status === 'partially_filled')

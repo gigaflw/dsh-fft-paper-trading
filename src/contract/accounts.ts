@@ -47,6 +47,11 @@ export interface AccountMeta {
   /** Locked accounts refuse state changes (orders, reset, cash, ledger restore). */
   locked: boolean
   initialCashCents?: number
+  /**
+   * Annual interest on idle cash, as a decimal, asked for at creation. Kept
+   * until the ledger's genesis event records it, like `initialCashCents`.
+   */
+  cashAnnualRate?: number
   /** The ledger directory vanished while the registry still lists the entry. */
   missing?: boolean
 }

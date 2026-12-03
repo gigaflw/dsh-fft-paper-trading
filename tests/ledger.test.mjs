@@ -9,6 +9,8 @@ import { EventStore } from '../lib/store/event-store.js'
 import { backupsDir, eventsPath } from '../lib/store/paths.js'
 import { WeekdayTradingCalendar } from '../lib/data/trading-calendar-port.js'
 import { replay } from '../lib/core/replay.js'
+import { interestCents } from '../lib/core/income.js'
+import { normalizeSettings } from '../lib/core/settings.js'
 
 const at = (date, hhmm) => new Date(`${date}T${hhmm}:00+08:00`)
 
@@ -75,9 +77,15 @@ function makeData() {
   }
 }
 
-function makeService(home, data, now) {
+function makeService(home, data, now, settings) {
   const repo = new AccountRepo({ home, accountId: 'default' })
-  const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), now: () => now.current })
+  const service = new PaperService({
+    repo,
+    data,
+    calendar: new WeekdayTradingCalendar(),
+    now: () => now.current,
+    ...(settings === undefined ? {} : { settings }),
+  })
   return { repo, service }
 }
 
@@ -547,4 +555,81 @@ test('income: an unavailable distribution source is recorded as skipped, not gue
   } finally {
     await rm(home, { recursive: true, force: true })
   }
+})
+
+test('interest: idle cash accrues between closes at the account rate', async () => {
+  const home = makeHome('interest')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now, { ...DEFAULT_SETTINGS, initialCashCents: 10_000_000, cashAnnualRate: 0.017 })
+  try {
+    const opened = await service.account()
+    assert.equal(opened.settings.cashAnnualRate, 0.017)
+    assert.equal(opened.cash, 100_000)
+
+    now.current = at('2026-10-22', '09:31')
+    const firstClose = await service.account()
+    // The opening day has no previous snapshot, so it never invents a day.
+    assert.equal(firstClose.cash, 100_000)
+
+    now.current = at('2026-10-23', '09:31')
+    const nextDay = await service.account()
+    const dayOne = interestCents(10_000_000, 0.017, 1) / 100
+    assert.ok(Math.abs(nextDay.cash - (100_000 + dayOne)) < 0.01, `${nextDay.cash} vs ${100_000 + dayOne}`)
+
+    // Friday's close and Monday's close: the weekend is three calendar days.
+    now.current = at('2026-10-27', '09:31')
+    await service.account()
+
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const interest = events.filter(event => event.type === 'cash.interest')
+    assert.deepEqual(interest.map(event => event.payload.date), ['2026-10-22', '2026-10-23', '2026-10-26'])
+    assert.equal(interest[2].payload.annualRate, 0.017)
+    assert.ok(interest[2].payload.amountCents > interest[0].payload.amountCents * 2.5, 'Saturday and Sunday are paid too')
+
+    const review = await service.review('all')
+    assert.ok(review.income > 0, 'interest shows up as income')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('interest: zero rate books nothing, and reset can switch it on', async () => {
+  const home = makeHome('interest-off')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    await service.account()
+    now.current = at('2026-10-23', '09:31')
+    const quiet = await service.account()
+    assert.equal(quiet.cash, 1_000_000, 'the default rate is 0')
+
+    const reset = await service.reset(true, undefined, 0.02)
+    assert.equal(reset.settings.cashAnnualRate, 0.02)
+
+    await assert.rejects(service.reset(true, undefined, 1.5), /现金年利率/)
+
+    // A v5 ledger records the rate, so a reload keeps it.
+    const reopened = await makeService(home, data, now).service.account()
+    assert.equal(reopened.settings.cashAnnualRate, 0.02)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('settings: a legacy ledger without a cash rate normalises to zero', () => {
+  const legacy = {
+    initialCashCents: 100_000_000,
+    commissionRate: 0.00025,
+    minCommissionCents: 500,
+    stampDutyRate: 0.0005,
+    transferFeeRate: 0.00001,
+    enableT1: true,
+    maxOrderNotionalCents: 0,
+  }
+  assert.equal(normalizeSettings(legacy).cashAnnualRate, 0)
+  assert.equal(normalizeSettings({ ...legacy, cashAnnualRate: 5 }).cashAnnualRate, 1, 'a typo is clamped, not replayed')
+  assert.equal(normalizeSettings({ ...legacy, cashAnnualRate: -1 }).cashAnnualRate, 0)
 })

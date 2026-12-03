@@ -25,8 +25,8 @@ import type {
   DataProblem,
 } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
-import { cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
-import { todayTradeDate, tradeDateOf } from '../core/calendar.js'
+import { accrueInterest, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
+import { daysBetween, todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
 import { allocateBasket, parseBasketCsv } from '../core/basket.js'
@@ -308,7 +308,10 @@ export class PaperService {
     const live = await this.fetchQuotes(this.symbolsInPlay(state))
     const boundary = await this.boundaryQuotes(state, date, 'close', live.quotes)
     // Income is booked before the snapshot so the day's equity already holds it.
-    const paid = await this.accrueIncome(state, date, boundary.quotes, at)
+    // Interest runs first: the day's dividend was not on deposit during the
+    // period the interest covers.
+    const interested = this.accrueDailyInterest(state, date, at)
+    const paid = await this.accrueIncome(interested.state, date, boundary.quotes, at)
     const closed = closeDay(paid.state, {
       date,
       nextTradeDate: next,
@@ -318,7 +321,23 @@ export class PaperService {
       closeSource: boundary.source,
       income: paid.status,
     })
-    return { events: [...paid.events, ...closed.events], state: closed.state }
+    return { events: [...interested.events, ...paid.events, ...closed.events], state: closed.state }
+  }
+
+  /**
+   * Idle cash earns interest between two closes, weekends included.
+   *
+   * The first close of an account has no previous snapshot and therefore
+   * accrues nothing: an account opened today has not held cash for a day yet,
+   * and inventing a partial day would be a rounding guess.
+   */
+  private accrueDailyInterest(state: AccountState, date: string, ts: string): EngineResult {
+    if (!(state.settings.cashAnnualRate > 0)) return { events: [], state }
+    const previous = state.dayEquity.at(-1)?.date
+    if (previous === undefined) return { events: [], state }
+    const days = daysBetween(previous, date)
+    if (days <= 0) return { events: [], state }
+    return accrueInterest(state, date, days, ts)
   }
 
   /**
@@ -1128,11 +1147,14 @@ export class PaperService {
    * the current defaults, so a legacy account does not inherit its missing
    * fields. The write is an atomic temp-file rename.
    */
-  async reset(confirm: boolean, initialCashCents?: number): Promise<AccountView> {
+  async reset(confirm: boolean, initialCashCents?: number, cashAnnualRate?: number): Promise<AccountView> {
     this.assertUnlocked()
     if (confirm !== true) throw new PaperError('INVALID_ARGUMENT', '重置需要 confirm=true')
     if (initialCashCents !== undefined && (!Number.isSafeInteger(initialCashCents) || initialCashCents <= 0)) {
       throw new PaperError('INVALID_ARGUMENT', '初始资金必须是正整数（分）')
+    }
+    if (cashAnnualRate !== undefined && (!Number.isFinite(cashAnnualRate) || cashAnnualRate < 0 || cashAnnualRate > 1)) {
+      throw new PaperError('INVALID_ARGUMENT', '现金年利率必须在 0 到 1 之间（0.017 = 1.7%）')
     }
     const ts = this.ts()
     await this.options.repo.backup(ts)
@@ -1143,7 +1165,11 @@ export class PaperService {
     const merged = normalizeSettings(previous !== undefined && previous.tradeDate !== '' ? previous.settings : this.settings)
     // A reset keeps the previous settings, so an existing 10 万 account would
     // never pick up a new default; the caller may pass the starting cash.
-    const settings = initialCashCents === undefined ? merged : { ...merged, initialCashCents }
+    const settings = {
+      ...merged,
+      ...(initialCashCents === undefined ? {} : { initialCashCents }),
+      ...(cashAnnualRate === undefined ? {} : { cashAnnualRate }),
+    }
     const tradeDate = previous !== undefined && previous.tradeDate !== '' ? previous.tradeDate : await this.tradeDateForNow()
     const genesis: LedgerEvent = {
       seq: 1,

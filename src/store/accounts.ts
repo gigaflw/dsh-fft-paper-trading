@@ -251,7 +251,7 @@ export class AccountRegistry {
     return meta
   }
 
-  async create(input: { name: string; kind?: AccountKind; initialCashCents?: number }): Promise<AccountMeta> {
+  async create(input: { name: string; kind?: AccountKind; initialCashCents?: number; cashAnnualRate?: number }): Promise<AccountMeta> {
     const kind = input.kind ?? 'stock'
     const name = validateName(input.name)
     let created: AccountMeta | undefined
@@ -267,6 +267,9 @@ export class AccountRegistry {
         archived: false,
         locked: false,
         ...(input.initialCashCents !== undefined ? { initialCashCents: Math.round(input.initialCashCents) } : {}),
+        ...(input.cashAnnualRate !== undefined && Number.isFinite(input.cashAnnualRate) && input.cashAnnualRate > 0
+          ? { cashAnnualRate: Math.min(1, input.cashAnnualRate) }
+          : {}),
       }
       state.accounts.push(created)
     })
@@ -358,6 +361,9 @@ function normaliseMeta(raw: unknown): AccountMeta | undefined {
     locked: input.locked === true,
     ...(typeof input.initialCashCents === 'number' && Number.isFinite(input.initialCashCents) && input.initialCashCents > 0
       ? { initialCashCents: Math.round(input.initialCashCents) }
+      : {}),
+    ...(typeof input.cashAnnualRate === 'number' && Number.isFinite(input.cashAnnualRate) && input.cashAnnualRate > 0
+      ? { cashAnnualRate: Math.min(1, input.cashAnnualRate) }
       : {}),
     ...(input.missing === true ? { missing: true } : {}),
   }

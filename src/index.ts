@@ -156,9 +156,13 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const stockService = (meta: AccountMeta): PaperService => {
     const existing = stockServices.get(meta.id)
     if (existing !== undefined) return existing
-    const accountSettings = meta.initialCashCents === undefined
-      ? DEFAULT_SETTINGS
-      : { ...DEFAULT_SETTINGS, initialCashCents: meta.initialCashCents }
+    // Creation intents live on the registry entry until the ledger's genesis
+    // event records them; both are merged over the shipped defaults.
+    const accountSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(meta.initialCashCents === undefined ? {} : { initialCashCents: meta.initialCashCents }),
+      ...(meta.cashAnnualRate === undefined ? {} : { cashAnnualRate: meta.cashAnnualRate }),
+    }
     const service = new PaperService({
       repo: new AccountRepo({ home, accountId: meta.id, logger }),
       data: cached,

@@ -36,6 +36,7 @@ const param = {
   name: { type: 'string', description: '账户名或 id；重名时用 id' },
   newName: { type: 'string', description: 'rename 时的新账户名（允许重名）' },
   initialCash: { type: 'number', description: 'create 时的初始资金（元），不填沿用默认 100 万' },
+  cashAnnualRate: { type: 'number', description: 'create 时的现金年利率（小数，0.017 = 1.7%），不填为 0（不计息）' },
   includeArchived: { type: 'boolean', description: 'list 时是否包含已归档账户，默认 false' },
 } as const satisfies ParameterSchemaSpec
 
@@ -44,6 +45,7 @@ const parameters = {
   name: param.name,
   newName: param.newName,
   initialCash: param.initialCash,
+  cashAnnualRate: param.cashAnnualRate,
   includeArchived: param.includeArchived,
 } as const satisfies ParameterSchemaSpec
 
@@ -82,6 +84,7 @@ export function registerAccountTools(tools: ToolsLike, deps: { registry: Account
       const action = typeof input.action === 'string' ? input.action : ''
       const name = typeof input.name === 'string' ? input.name.trim() : ''
       const initialCash = typeof input.initialCash === 'number' && input.initialCash > 0 ? input.initialCash : undefined
+      const cashAnnualRate = typeof input.cashAnnualRate === 'number' && input.cashAnnualRate > 0 ? input.cashAnnualRate : undefined
       try {
         if (action !== 'list' && action !== 'create' && name === '') {
           // An omitted name used to fall back to the default account, so a
@@ -97,9 +100,10 @@ export function registerAccountTools(tools: ToolsLike, deps: { registry: Account
             const meta = await deps.registry.create({
               name,
               ...(initialCash === undefined ? {} : { initialCashCents: Math.round(initialCash * 100) }),
+              ...(cashAnnualRate === undefined ? {} : { cashAnnualRate }),
             })
             return {
-              summary: `已创建账户「${meta.name}」（${meta.id}），初始资金 ${initialCash === undefined ? '默认 100 万' : `${initialCash} 元`}。交易时把 account 设成这个账户名或 id。`,
+              summary: `已创建账户「${meta.name}」（${meta.id}），初始资金 ${initialCash === undefined ? '默认 100 万' : `${initialCash} 元`}${cashAnnualRate === undefined ? '' : `，现金年利率 ${(cashAnnualRate * 100).toFixed(2)}%`}。交易时把 account 设成这个账户名或 id。`,
               data: meta,
             }
           }

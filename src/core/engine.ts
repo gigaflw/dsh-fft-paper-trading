@@ -9,7 +9,7 @@ import { decideFill } from './matching.js'
 import { checkOrder } from './risk.js'
 import { applyEvent } from './ledger.js'
 import { normalizeSettings } from './settings.js'
-import { dividendCents } from './income.js'
+import { dividendCents, interestCents } from './income.js'
 
 export interface EngineResult {
   events: LedgerEvent[]
@@ -334,6 +334,17 @@ export function payDividends(
       payload: { date, symbol: item.symbol, qty: item.qty, perShare: item.perShare, amountCents, source: item.source },
     }, ts)
   }
+  return { events, state: working }
+}
+
+/** Book interest on idle cash for `days` calendar days at the account's rate. */
+export function accrueInterest(state: AccountState, date: string, days: number, ts: string): EngineResult {
+  const annualRate = state.settings.cashAnnualRate
+  const amountCents = interestCents(state.cashCents, annualRate, days)
+  if (amountCents <= 0) return { events: [], state }
+  const working = clone(state)
+  const events: LedgerEvent[] = []
+  append(working, events, { type: 'cash.interest', payload: { date, amountCents, annualRate } }, ts)
   return { events, state: working }
 }
 

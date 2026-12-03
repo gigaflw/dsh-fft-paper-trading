@@ -85,7 +85,8 @@
             "stampDutyRate": 0.0005,
             "transferFeeRate": 0.00001,
             "enableT1": true,
-            "maxOrderNotionalCents": 0
+            "maxOrderNotionalCents": 0,
+            "cashAnnualRate": 0
           },
           "ledgerPath": "<home>/paper-trading/<id1>/events.jsonl"
         }
@@ -143,7 +144,8 @@
             "stampDutyRate": 0.0005,
             "transferFeeRate": 0.00001,
             "enableT1": true,
-            "maxOrderNotionalCents": 0
+            "maxOrderNotionalCents": 0,
+            "cashAnnualRate": 0
           },
           "ledgerPath": "<home>/paper-trading/default/events.jsonl"
         }
@@ -253,7 +255,8 @@
             "stampDutyRate": 0.0005,
             "transferFeeRate": 0.00001,
             "enableT1": true,
-            "maxOrderNotionalCents": 0
+            "maxOrderNotionalCents": 0,
+            "cashAnnualRate": 0
           },
           "ledgerPath": "<home>/paper-trading/<id2>/events.jsonl"
         }
@@ -603,7 +606,8 @@
               "stampDutyRate": 0.0005,
               "transferFeeRate": 0.00001,
               "enableT1": true,
-              "maxOrderNotionalCents": 0
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
             },
             "initialCashCents": 50000000,
             "tradeDate": "2026-11-16",
@@ -693,7 +697,8 @@
               "stampDutyRate": 0.0005,
               "transferFeeRate": 0.00001,
               "enableT1": true,
-              "maxOrderNotionalCents": 0
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
@@ -766,7 +771,8 @@
               "stampDutyRate": 0.0005,
               "transferFeeRate": 0.00001,
               "enableT1": true,
-              "maxOrderNotionalCents": 0
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",

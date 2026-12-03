@@ -27,5 +27,8 @@ export function normalizeSettings(persisted: unknown): PaperSettings {
     transferFeeRate: nonNegative(input.transferFeeRate, DEFAULT_SETTINGS.transferFeeRate),
     enableT1: typeof input.enableT1 === 'boolean' ? input.enableT1 : DEFAULT_SETTINGS.enableT1,
     maxOrderNotionalCents: Math.round(nonNegative(input.maxOrderNotionalCents, DEFAULT_SETTINGS.maxOrderNotionalCents)),
+    // An annual rate above 100% is a typo, not a strategy: clamp instead of
+    // letting one bad field grow cash without bound on replay.
+    cashAnnualRate: Math.min(1, nonNegative(input.cashAnnualRate, DEFAULT_SETTINGS.cashAnnualRate)),
   }
 }
