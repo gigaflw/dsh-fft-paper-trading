@@ -31,6 +31,7 @@ test('rpc: preview, place, unknown endpoint and envelope', async () => {
     async marketList() {
       return { state: 'ok', quotes: [], page: 1 }
     },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const repo = new AccountRepo({ home, accountId: 'default' })
   const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), shortlist: new ShortlistStore(home), now: () => NOW })
@@ -113,6 +114,7 @@ test('rpc: basket preview and place payloads', async () => {
     async marketList() {
       return { state: 'ok', quotes: [], page: 1 }
     },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const repo = new AccountRepo({ home, accountId: 'default' })
   const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), now: () => NOW })
@@ -189,6 +191,7 @@ test('route: wrong method, malformed body, oversize and bad endpoint are rejecte
     async minuteBars() { return { state: 'ok', bars: [] } },
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const repo = new AccountRepo({ home, accountId: 'default' })
   const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), shortlist: new ShortlistStore(home), now: () => NOW })
@@ -234,6 +237,7 @@ test('rpc: an aborted request returns the cancellation envelope', async () => {
     async minuteBars() { return { state: 'ok', bars: [] } },
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const repo = new AccountRepo({ home, accountId: 'default' })
   const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), shortlist: new ShortlistStore(home), now: () => NOW })

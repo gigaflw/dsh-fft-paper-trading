@@ -25,13 +25,14 @@ import type {
   DataProblem,
 } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
-import { cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, preOpenDay, releaseQueued, submit, tick as engineTick, withdrawCash, type EngineResult } from '../core/engine.js'
+import { cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
 import { todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
 import { allocateBasket, parseBasketCsv } from '../core/basket.js'
 import { requireTradable, tryParseSymbol, type ListedSymbol } from '../core/symbol.js'
 import { profileOf } from '../core/instrument.js'
+import { distributionPerShare } from '../core/income.js'
 import { computeFees } from '../core/fees.js'
 import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
@@ -306,14 +307,66 @@ export class PaperService {
     const at = isoAtShanghai(date, 15 * 60)
     const live = await this.fetchQuotes(this.symbolsInPlay(state))
     const boundary = await this.boundaryQuotes(state, date, 'close', live.quotes)
-    return closeDay(state, {
+    // Income is booked before the snapshot so the day's equity already holds it.
+    const paid = await this.accrueIncome(state, date, boundary.quotes, at)
+    const closed = closeDay(paid.state, {
       date,
       nextTradeDate: next,
       ts: at,
       recordedAt: nowIso,
       quotes: boundary.quotes,
       closeSource: boundary.source,
+      income: paid.status,
     })
+    return { events: [...paid.events, ...closed.events], state: closed.state }
+  }
+
+  /**
+   * Book one trade date's distributions for every held instrument.
+   *
+   * A missing signal means "this instrument paid nothing". A missing previous
+   * close means the payout cannot be computed, and the day is marked `skipped`
+   * rather than guessed — the snapshot records that, so a wrong number is
+   * always traceable to a data gap instead of a silent zero.
+   */
+  private async accrueIncome(
+    state: AccountState,
+    date: string,
+    quotes: readonly Quote[],
+    ts: string,
+  ): Promise<EngineResult & { status: 'ok' | 'skipped' }> {
+    const positions = Object.values(state.positions).filter(position => position.qty > 0)
+    if (positions.length === 0) return { events: [], state, status: 'ok' }
+    const result = await this.options.data.distributions(positions.map(position => position.symbol), date)
+    if (result.state !== 'ok') {
+      // Quotes can be healthy while the distribution interfaces are not; keep
+      // the panel's data banner for the quote path and just record the skip.
+      this.options.logger?.warn(`paper-trading: distributions unavailable for ${date}: ${result.notice ?? result.noticeCode ?? 'unknown'}`)
+      return { events: [], state, status: 'skipped' }
+    }
+    const previous = new Map(quotes.map(quote => [quote.symbol, quote.prevClose]))
+    const dividends: DividendInput[] = []
+    let status: 'ok' | 'skipped' = 'ok'
+    for (const position of positions) {
+      const signal = result.signals[position.symbol]
+      if (signal === undefined) continue
+      const prevClose = previous.get(position.symbol)
+      if (prevClose === undefined || !Number.isFinite(prevClose) || prevClose <= 0) {
+        status = 'skipped'
+        continue
+      }
+      const perShare = distributionPerShare(signal, prevClose)
+      if (perShare <= 0) continue
+      dividends.push({
+        symbol: position.symbol,
+        qty: position.qty,
+        perShare,
+        source: 'factor' in signal ? 'etf-adj-factor' : 'stock-dividend',
+      })
+    }
+    if (dividends.length === 0) return { events: [], state, status }
+    const paid = payDividends(state, date, dividends, ts)
+    return { ...paid, status }
   }
 
   private buildPreOpen(state: AccountState, date: string): EngineResult {

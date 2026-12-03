@@ -356,6 +356,9 @@
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '成交笔数'), h('div', { className: 'pt-stat-value' }, count(review.tradeCount))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '已实现盈亏'), h('div', { className: `pt-stat-value ${tone(review.realizedPnl)}` }, signed(review.realizedPnl))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '费用合计'), h('div', { className: 'pt-stat-value' }, money(review.totalFees))),
+            // Dividends are income, not a trade result: a separate line keeps
+            // "已实现盈亏" honest while still showing what the holdings paid.
+            h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '分红/利息'), h('div', { className: `pt-stat-value ${review.income > 0 ? 'pt-up' : ''}` }, money(review.income))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '最大回撤'), h('div', { className: 'pt-stat-value' }, pct(review.maxDrawdownPct))),
           ),
           h('div', { className: 'pt-chart-wrap' }, h(EquityChart, { points: review.equityCurve })),

@@ -1,6 +1,6 @@
 import type { PaperSettings, Quote, SessionPhase } from '../contract.js'
 import { PAPER_LEDGER_VERSION } from '../contract.js'
-import type { AccountState, DayOpened, DayPoint, FillRecord, LedgerEvent, Order, PositionSnapshot } from './types.js'
+import type { AccountState, DayOpened, DayPoint, FillRecord, IncomeSource, LedgerEvent, Order, PositionSnapshot } from './types.js'
 import { tradeDateOf } from './calendar.js'
 import { amountCents } from './money.js'
 import { computeFees } from './fees.js'
@@ -9,6 +9,7 @@ import { decideFill } from './matching.js'
 import { checkOrder } from './risk.js'
 import { applyEvent } from './ledger.js'
 import { normalizeSettings } from './settings.js'
+import { dividendCents } from './income.js'
 
 export interface EngineResult {
   events: LedgerEvent[]
@@ -298,6 +299,42 @@ export interface DayCloseOptions {
   recordedAt: string
   quotes: Quote[]
   closeSource: 'daily' | 'last' | 'missing'
+  /** Whether that day's distributions were booked before the snapshot. */
+  income?: 'ok' | 'skipped'
+}
+
+export interface DividendInput {
+  symbol: string
+  qty: number
+  /** Cash per share in yuan, from the data source. */
+  perShare: number
+  source: IncomeSource
+}
+
+/**
+ * Book one trade date's cash distributions.
+ *
+ * The amount is computed here, once, and stored in the event: replay must not
+ * re-derive it from a price that has since moved. Sub-cent payouts produce no
+ * event at all rather than a hundred 0.01 entries.
+ */
+export function payDividends(
+  state: AccountState,
+  date: string,
+  dividends: readonly DividendInput[],
+  ts: string,
+): EngineResult {
+  const working = clone(state)
+  const events: LedgerEvent[] = []
+  for (const item of dividends) {
+    const amountCents = dividendCents(item.qty, item.perShare)
+    if (amountCents <= 0) continue
+    append(working, events, {
+      type: 'cash.dividend',
+      payload: { date, symbol: item.symbol, qty: item.qty, perShare: item.perShare, amountCents, source: item.source },
+    }, ts)
+  }
+  return { events, state: working }
 }
 
 /** Close one trade date: snapshot, day-order expiry. T+1 stays for the next open. */
@@ -334,6 +371,7 @@ export function closeDay(state: AccountState, options: DayCloseOptions): EngineR
     positions,
     gaps: working.gaps,
     closeSource: options.closeSource,
+    income: options.income ?? 'ok',
     recordedAt: options.recordedAt,
   }
   append(working, events, { type: 'day.closed', payload: point }, options.ts)

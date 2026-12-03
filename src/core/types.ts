@@ -68,6 +68,21 @@ export interface PositionSnapshot {
   lastPrice?: number
 }
 
+/** Where a booked distribution came from; kept for audit, never for pricing. */
+export type IncomeSource = 'etf-adj-factor' | 'stock-dividend' | 'cash-rate'
+
+/** One cash income entry, derived from a ledger event. */
+export interface IncomeRecord {
+  kind: 'dividend' | 'interest'
+  date: string
+  amountCents: number
+  /** Present for dividends. */
+  symbol?: string
+  qty?: number
+  perShare?: number
+  source: IncomeSource
+}
+
 export interface DayPoint {
   date: string
   equityCents: number
@@ -79,6 +94,8 @@ export interface DayPoint {
   positions?: PositionSnapshot[]
   gaps?: Record<string, number>
   closeSource?: 'daily' | 'last' | 'missing'
+  /** Whether today's distributions were booked; `skipped` means the data was missing. */
+  income?: 'ok' | 'skipped'
   recordedAt?: string
 }
 
@@ -110,6 +127,8 @@ export interface AccountState {
   fills: FillRecord[]
   /** Deposits and withdrawals after the account opened, oldest first. */
   cashFlows: CashFlowRecord[]
+  /** Dividends and interest, oldest first. Not part of `cashFlows`: these are P&L. */
+  income: IncomeRecord[]
   tradeDate: string
   /** Last date whose day.opened event was applied. */
   lastOpenedDate: string
@@ -149,6 +168,28 @@ export type LedgerEvent =
   | { seq: number; id: string; ts: string; type: 'day.closed'; payload: DayPoint }
   | { seq: number; id: string; ts: string; type: 'cash.deposit'; payload: { amountCents: number; tradeDate: string } }
   | { seq: number; id: string; ts: string; type: 'cash.withdraw'; payload: { amountCents: number; tradeDate: string } }
+  | {
+      seq: number
+      id: string
+      ts: string
+      type: 'cash.dividend'
+      payload: {
+        date: string
+        symbol: string
+        qty: number
+        /** Cash per share in yuan, as reported by the data source. */
+        perShare: number
+        amountCents: number
+        source: IncomeSource
+      }
+    }
+  | {
+      seq: number
+      id: string
+      ts: string
+      type: 'cash.interest'
+      payload: { date: string; amountCents: number; annualRate: number }
+    }
   | { seq: number; id: string; ts: string; type: 'ledger.violation'; payload: { check: string; expected: string; actual: string } }
   | { seq: number; id: string; ts: string; type: 'ledger.repaired'; payload: { dropped: number; issues?: string[] } }
   | { seq: number; id: string; ts: string; type: 'ledger.migrated'; payload: { from: number; to: number } }

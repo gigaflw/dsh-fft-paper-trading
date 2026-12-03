@@ -45,6 +45,7 @@ function makeData() {
     async marketList() {
       return { state: 'ok', quotes: [], page: 1 }
     },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
 }
 

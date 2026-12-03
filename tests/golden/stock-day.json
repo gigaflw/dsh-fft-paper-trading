@@ -565,6 +565,7 @@
           "sellCount": 0,
           "totalFees": 51.95,
           "realizedPnl": 0,
+          "income": 0,
           "days": 1
         }
       }
@@ -794,6 +795,7 @@
           "sellCount": 0,
           "totalFees": 51.95,
           "realizedPnl": 0,
+          "income": 0,
           "days": 1
         }
       }
@@ -849,7 +851,7 @@
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 4
+            "ledgerVersion": 5
           }
         },
         {
@@ -1070,6 +1072,7 @@
             ],
             "gaps": {},
             "closeSource": "daily",
+            "income": "ok",
             "recordedAt": "<ts>"
           }
         },

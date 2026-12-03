@@ -240,3 +240,52 @@ test('ftshare adapter: funds route to the ETF bar interface, stocks do not', asy
   assert.ok(calls.some(call => call.tool === 'ft_v1_stock_candlesticks'))
   assert.ok(!calls.some(call => call.tool === 'ft_v1_etf_candlesticks'))
 })
+
+test('ftshare adapter: distributions read the factor for funds and a cash amount for stocks', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_etf_adjust_factor' }, { tool: 'ft_v2_stock_dividends_effective' }]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      if (tool === 'ft_v1_etf_adjust_factor') {
+        return { ok: true, state: 'available', rows: [{ trade_date: '20260121', adj_factor: '1.0465204278' }] }
+      }
+      return { ok: true, state: 'available', rows: [{ ex_dividend_date: '2026-06-26', cash_dividend_ratio: '28.02423' }] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+
+  const fund = await data.distributions(['510880.SH'], '2026-01-21')
+  assert.equal(fund.state, 'ok')
+  assert.deepEqual(fund.signals['510880.SH'], { factor: 1.0465204278 })
+
+  const stock = await data.distributions(['600519.SH'], '2026-06-26')
+  assert.deepEqual(stock.signals['600519.SH'], { perShare: 2.802423 })
+
+  // The dividend interface filters on the announcement / record date, so the
+  // ex-date alone returns nothing: the query must bracket it.
+  const query = calls.find(call => call.tool === 'ft_v2_stock_dividends_effective')
+  assert.ok(query.args.since_date < '2026-06-26', `since_date ${query.args.since_date}`)
+  assert.ok(query.args.until_date >= '2026-06-26', `until_date ${query.args.until_date}`)
+})
+
+test('ftshare adapter: a factor of 1 is no distribution, and a rejected symbol is not an outage', async () => {
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_etf_adjust_factor' }, { tool: 'ft_v2_stock_dividends_effective' }]
+    },
+    async call(tool) {
+      if (tool === 'ft_v1_etf_adjust_factor') {
+        return { ok: true, state: 'available', rows: [{ trade_date: '20260302', adj_factor: '1' }] }
+      }
+      // A LOF has no dividend record; the upstream rejects it per symbol.
+      return { ok: false, state: 'failed', rows: [], notice: { code: 'UPSTREAM_REJECTED', message: 'not an A-share stock' } }
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.distributions(['510880.SH', '600519.SH'], '2026-03-02')
+  assert.equal(result.state, 'ok', 'one unsupported symbol must not mark the day as unknown')
+  assert.deepEqual(result.signals, {})
+})

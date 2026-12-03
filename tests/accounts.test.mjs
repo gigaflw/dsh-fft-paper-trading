@@ -82,6 +82,7 @@ function countingData(now) {
     async minuteBars() { return { state: 'ok', bars: [] } },
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   return { counter, port }
 }
@@ -262,6 +263,7 @@ test('cache: one upstream call per symbol per tick, failures included', async ()
     async minuteBars() { return { state: 'ok', bars: [] } },
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
   const [first, second] = await Promise.all([cached.quotes(['600519.SH']), cached.quotes(['600519.SH'])])
@@ -288,6 +290,7 @@ test('cache: a failed fetch is negative-cached instead of hammering upstream', a
     async minuteBars() { return { state: 'ok', bars: [] } },
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
   const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
   const first = await cached.quotes(['600519.SH'])

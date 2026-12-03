@@ -18,7 +18,7 @@
  */
 
 import type { DataState, MarketListResult, Quote, SymbolHit } from '../contract.js'
-import type { BarsResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
 
 /** Default quote lifetime: one host scheduler beat. */
 export const DEFAULT_QUOTE_TTL_MS = 5_000
@@ -105,6 +105,17 @@ export class CachedMarketData implements MarketDataPort {
 
   async search(query: string, limit: number): Promise<SymbolHit[]> {
     return this.remember(`search|${query}|${limit}`, SEARCH_TTL_MS, () => this.inner.search(query, limit))
+  }
+
+  /**
+   * Passed straight through.
+   *
+   * A distribution is a once-a-day fact keyed by trade date, and `advanceTo`
+   * already serialises closes through the store transaction, so a cache would
+   * only risk serving yesterday's factor as today's.
+   */
+  async distributions(symbols: string[], date: string): Promise<DistributionResult> {
+    return this.inner.distributions(symbols, date)
   }
 
   async marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult> {

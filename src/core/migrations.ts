@@ -48,6 +48,7 @@ type Migration = (events: LedgerEvent[]) => LedgerEvent[]
 /** One entry per `from` version; each step lands exactly one version higher. */
 const MIGRATIONS: Record<number, Migration> = {
   3: migrateV3ToV4,
+  4: migrateV4ToV5,
 }
 
 /**
@@ -92,6 +93,19 @@ function keyedSymbols(record: Record<string, number>, where: string): Record<str
 }
 
 /**
+ * v4 → v5: income events only.
+ *
+ * Nothing about the existing events changes; the bump exists so an older build
+ * refuses the ledger with "版本不兼容" instead of replaying an unknown
+ * `cash.dividend` as a no-op and then locking the account on a cash mismatch.
+ */
+function migrateV4ToV5(events: LedgerEvent[]): LedgerEvent[] {
+  return events.map(event => event.type === 'account.opened'
+    ? { ...event, payload: { ...event.payload, ledgerVersion: 5 } }
+    : event)
+}
+
+/**
  * v3 stored whatever the user typed (`000001` or `000001.SZ` were two books);
  * v4 stores `<code>.<exchange>` everywhere.
  *
@@ -103,7 +117,7 @@ function migrateV3ToV4(events: LedgerEvent[]): LedgerEvent[] {
   return events.map(event => {
     switch (event.type) {
       case 'account.opened':
-        return { ...event, payload: { ...event.payload, ledgerVersion: PAPER_LEDGER_VERSION } }
+        return { ...event, payload: { ...event.payload, ledgerVersion: 4 } }
       case 'order.submitted': {
         const order = { ...event.payload.order, symbol: canonical(event.payload.order.symbol, '订单标的') }
         // The quote snapshot is display history, but keeping the same identity

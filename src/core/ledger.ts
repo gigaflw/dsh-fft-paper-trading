@@ -24,6 +24,7 @@ export function emptyState(accountId: string): AccountState {
     orders: {},
     fills: [],
     cashFlows: [],
+    income: [],
     tradeDate: '',
     lastOpenedDate: '',
     blocked: false,
@@ -44,6 +45,7 @@ function openState(state: AccountState, settings: PaperSettings, initialCashCent
   state.orders = {}
   state.fills = []
   state.cashFlows = []
+  state.income = []
   state.dayEquity = []
   state.gaps = {}
   state.tradeDate = tradeDate
@@ -237,6 +239,18 @@ export function applyEvent(state: AccountState, event: LedgerEvent): AccountStat
       state.cashFlows.push({ ts: event.ts, type: 'withdraw', amountCents, tradeDate })
       break
     }
+    case 'cash.dividend': {
+      const { date, symbol, qty, perShare, amountCents, source } = event.payload
+      state.cashCents += amountCents
+      state.income.push({ kind: 'dividend', date, amountCents, symbol, qty, perShare, source })
+      break
+    }
+    case 'cash.interest': {
+      const { date, amountCents } = event.payload
+      state.cashCents += amountCents
+      state.income.push({ kind: 'interest', date, amountCents, source: 'cash-rate' })
+      break
+    }
     case 'ledger.violation': {
       state.blocked = true
       state.blockedReason = event.payload.actual === '' ? undefined : event.payload.actual
@@ -279,6 +293,12 @@ export function verify(state: AccountState): string[] {
   for (const fill of state.fills) {
     const fees = fill.fees.totalCents
     expected += fill.side === 'buy' ? -(fill.amountCents + fees) : fill.amountCents - fees
+  }
+  for (const record of state.income) {
+    if (!Number.isInteger(record.amountCents) || record.amountCents < 0) {
+      issues.push(`收益金额非法: ${String(record.amountCents)}`)
+    }
+    expected += record.amountCents
   }
   if (expected !== state.cashCents) {
     issues.push(`现金与成交不一致: 期望 ${expected}，实际 ${state.cashCents}`)

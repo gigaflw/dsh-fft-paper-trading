@@ -1,4 +1,4 @@
-import type { Bar, DataState, MarketListResult, Quote, SymbolHit } from '../contract.js'
+import type { Bar, DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
 
 export interface QuoteResult {
   state: DataState
@@ -16,6 +16,14 @@ export interface BarsResult {
   noticeCode?: string
 }
 
+export interface DistributionResult {
+  state: DataState
+  /** Canonical id → what that instrument paid per share; absent means nothing. */
+  signals: Record<string, DistributionSignal>
+  notice?: string
+  noticeCode?: string
+}
+
 /** The only market-data dependency of the service; tests provide a fake. */
 export interface MarketDataPort {
   quotes(symbols: string[]): Promise<QuoteResult>
@@ -25,4 +33,6 @@ export interface MarketDataPort {
   minuteBars(symbol: string, date?: string): Promise<BarsResult>
   search(query: string, limit: number): Promise<SymbolHit[]>
   marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult>
+  /** Cash distributions for one trade date; the adapter picks the source per class. */
+  distributions(symbols: string[], date: string): Promise<DistributionResult>
 }

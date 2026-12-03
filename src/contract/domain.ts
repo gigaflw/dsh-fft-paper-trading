@@ -115,6 +115,8 @@ export interface ReviewView {
   sellCount: number
   totalFees: number
   realizedPnl: number
+  /** Dividends plus interest booked in the period, in yuan. */
+  income: number
   days: number
 }
 

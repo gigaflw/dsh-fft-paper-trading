@@ -71,6 +71,7 @@ function makeData() {
     async marketList() {
       return { state: 'ok', quotes: [], page: 1 }
     },
+    async distributions() { return { state: 'ok', signals: {} } },
   }
 }
 
@@ -270,7 +271,8 @@ test('p0-2: a ledger version with no migration path is blocked instead of replay
       ts: '2026-10-20T02:00:00.000Z',
       type: 'account.opened',
       // v2 predates the current semantics and has no migration; it must lock.
-      payload: { accountId: 'default', settings: DEFAULT_SETTINGS, initialCashCents: 10_000_000, tradeDate: '2026-10-20', ledgerVersion: PAPER_LEDGER_VERSION - 2 },
+      // (Pinned, not `current - 2`: a future bump would give v2 a path one day.)
+      payload: { accountId: 'default', settings: DEFAULT_SETTINGS, initialCashCents: 10_000_000, tradeDate: '2026-10-20', ledgerVersion: 2 },
     },
   ])
   const data = makeData()
@@ -481,6 +483,67 @@ test('etf: a T+0 fund can be sold the same day, and its sell carries no stamp du
     const sell = await service.place({ symbol: '511010.SH', side: 'sell', type: 'market', qty: 100 })
     assert.equal(sell.status, 'filled')
     assert.equal(sell.feesCents, 500, 'commission only: no stamp duty, no transfer fee')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('income: a distribution is booked before the close snapshot', async () => {
+  const home = makeHome('income-booked')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    data.distributions = async () => ({ state: 'ok', signals: { '510300.SH': { factor: 1.02 } } })
+
+    await service.account()
+    await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+    const cashAfterBuy = (await service.account()).cash
+
+    now.current = at('2026-10-22', '09:31')
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.129 })
+    const account = await service.account()
+
+    // 4.10 × (1 − 1/1.02) per share × 1000 shares.
+    const perShare = 4.1 * (1 - 1 / 1.02)
+    const expected = Math.round(1000 * perShare * 100) / 100
+    assert.ok(Math.abs(account.cash - (cashAfterBuy + expected)) < 0.01, `${account.cash} vs ${cashAfterBuy}+${expected}`)
+    assert.equal(account.positions.find(item => item.symbol === '510300.SH').qty, 1000, 'a dividend does not change shares')
+
+    const review = await service.review('all')
+    assert.ok(Math.abs(review.income - expected) < 0.01, `review income ${review.income} vs ${expected}`)
+    assert.equal(review.realizedPnl, 0, 'income is not a realized trade result')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('income: an unavailable distribution source is recorded as skipped, not guessed', async () => {
+  const home = makeHome('income-skipped')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    data.distributions = async () => ({ state: 'failed', signals: {}, notice: 'upstream down' })
+
+    await service.account()
+    await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+    const cashAfterBuy = (await service.account()).cash
+
+    now.current = at('2026-10-22', '09:31')
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.129 })
+    const account = await service.account()
+    assert.equal(account.cash, cashAfterBuy, 'no payout may be invented')
+
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.equal(closed.payload.income, 'skipped')
+    assert.ok(!events.some(event => event.type === 'cash.dividend'))
   } finally {
     await rm(home, { recursive: true, force: true })
   }

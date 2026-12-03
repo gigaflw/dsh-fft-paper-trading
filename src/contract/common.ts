@@ -19,13 +19,23 @@ export const PAPER_MAX_BODY_BYTES = 256 * 1024
  * Ledger schema version. v4 stores every security as its canonical
  * `code.exchange` id; older ledgers used the raw input and are incompatible.
  */
-export const PAPER_LEDGER_VERSION = 4
+export const PAPER_LEDGER_VERSION = 5
 
 export type Side = 'buy' | 'sell'
 /** Share unit printed next to a quantity: stocks are 股, exchange-traded funds are 份. */
 export type ShareUnit = '股' | '份'
 /** Display decimals for a price: stocks quote to 0.01, exchange-traded funds to 0.001. */
 export type PriceDecimals = 2 | 3
+
+/**
+ * What the market data source reported about one symbol's distribution on one
+ * trade date.
+ *
+ * A stock dividend arrives as a cash amount per share; an exchange-traded fund
+ * arrives as its adjustment factor, because the ex-rights ratio is the only
+ * exact statement of what it paid. `core/income` turns either into cash.
+ */
+export type DistributionSignal = { perShare: number } | { factor: number }
 export type OrderType = 'market' | 'limit'
 export type OrderStatus = 'queued' | 'pending' | 'partially_filled' | 'filled' | 'canceled' | 'rejected' | 'expired'
 export type DataState = 'ok' | 'stale' | 'denied' | 'failed'

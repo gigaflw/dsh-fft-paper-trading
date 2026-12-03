@@ -273,6 +273,12 @@ export function toReview(state: AccountState, period: '7d' | '30d' | 'all', nowD
   }
   const buys = state.fills.filter(fill => fill.side === 'buy').length
   const sells = state.fills.length - buys
+  // Dividends are income, not a trade result, so they stay out of realizedPnl
+  // and get their own line. Same window as the equity curve.
+  const dates = new Set(filtered.map(point => point.date))
+  const income = state.income
+    .filter(record => dates.has(record.date))
+    .reduce((sum, record) => sum + record.amountCents, 0) / 100
   return {
     equityCurve: filtered,
     maxDrawdownPct: maxDrawdown,
@@ -281,6 +287,7 @@ export function toReview(state: AccountState, period: '7d' | '30d' | 'all', nowD
     sellCount: sells,
     totalFees: state.fills.reduce((sum, fill) => sum + fill.fees.totalCents, 0) / 100,
     realizedPnl: realizedPnl(state) / 100,
+    income,
     days: filtered.length,
   }
 }

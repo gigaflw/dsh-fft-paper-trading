@@ -37,6 +37,7 @@ function makeData() {
     async marketList() {
       return { state: 'ok', quotes: [...quotes], page: 1 }
     },
+    async distributions() { return { state: 'ok', signals: {} } },
     quotesFixture: quotes,
     setQuote(symbol, price, ts, extra = {}) {
       const existing = quotes.find(item => item.symbol === symbol)

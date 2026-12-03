@@ -120,6 +120,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     minuteBars: (symbol, date) => market.minuteBars(symbol, date),
     search: (query, limit) => market.search(query, limit),
     marketList: input => market.marketList(input),
+    distributions: (symbols, date) => market.distributions(symbols, date),
   }
   // Every account shares one cache: N accounts holding the same symbol must not
   // cost N upstream calls, and inside one tick they must all see one price.

@@ -1,7 +1,7 @@
-import type { Bar, DataState, MarketListResult, Quote, SymbolHit } from '../contract.js'
+import type { Bar, DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
 import { todayTradeDate } from '../core/calendar.js'
 import { boardOf, tryParseSymbol } from '../core/symbol.js'
-import type { BarsResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
 
 /** Structural slice of `ctx.ftshareData`; no runtime import across packages. */
 export interface FtshareToolInfoLike {
@@ -38,6 +38,18 @@ const DEFAULT_KLINE_TOOLS = ['ft_v1_stock_candlesticks', 'ft_v2_stock_candlestic
 const ETF_KLINE_TOOL = 'ft_v1_etf_candlesticks'
 /** Every bar interface the adapter knows; all of them end in `candlesticks`. */
 const isBarsTool = (tool: string): boolean => tool.includes('candlesticks')
+/**
+ * Rejections that mean "this instrument has no such record" rather than "the
+ * data source is unavailable". One fund without a factor must not mark the
+ * whole portfolio's income as skipped.
+ */
+const NO_DATA_CODES = new Set(['UPSTREAM_REJECTED', 'INVALID_ARGUMENT', 'MISSING_PARAMETER', 'INVALID_TYPE', 'UNKNOWN_PARAMETER'])
+
+/** ISO date `days` before `date`; a negative count moves forward. */
+function isoDaysBefore(date: string, days: number): string {
+  const start = Date.parse(`${date}T00:00:00Z`)
+  return Number.isNaN(start) ? date : new Date(start - days * 86_400_000).toISOString().slice(0, 10)
+}
 const INTERVAL_UNITS = ['day', 'Day']
 
 /**
@@ -415,6 +427,67 @@ export class FtshareMarketData implements MarketDataPort {
       bars: [],
       notice: notices.join('；') || `没有 ${symbol} 的日 K 数据`,
       ...(codes.length === 0 ? {} : { noticeCode: codes[0] }),
+    }
+  }
+
+  /**
+   * Cash distributions for one trade date, picked by instrument class.
+   *
+   * A stock dividend is published as a per-share cash amount; an ETF is
+   * published as an adjustment factor whose step is exactly the ex-date (the
+   * adjusted close series itself is too noisy to difference day by day). Both
+   * are normalised into one signal so `core/income` never learns the class.
+   */
+  async distributions(symbols: string[], date: string): Promise<DistributionResult> {
+    const signals: Record<string, DistributionSignal> = {}
+    const notices: string[] = []
+    let noticeCode: string | undefined
+    let state: DataState = 'ok'
+    const compact = date.replaceAll('-', '')
+    for (const raw of symbols) {
+      const parsed = tryParseSymbol(raw)
+      if (!parsed.ok) continue
+      const symbol = parsed.symbol
+      if (symbol.kind === 'fund') {
+        const result = await this.call('ft_v1_etf_adjust_factor', { symbol: symbol.code, trade_date: compact })
+        if (result.state !== 'ok') {
+          // A rejected request means "this fund has no factor", not that the
+          // whole day is unknown; an outage or a denied key does.
+          if (!NO_DATA_CODES.has(result.code ?? '')) state = result.state
+          if (result.notice !== undefined) notices.push(result.notice)
+          if (noticeCode === undefined && result.code !== undefined) noticeCode = result.code
+          continue
+        }
+        const row = result.rows.find(item => String(item.trade_date ?? compact) === compact) ?? result.rows[0]
+        const factor = row === undefined ? 1 : Number(row.adj_factor)
+        if (Number.isFinite(factor) && factor > 1) signals[symbol.id] = { factor }
+        continue
+      }
+      if (symbol.kind !== 'stock') continue
+      // The dividend interface filters on the announcement / record date, not
+      // on the ex-date: asking for the ex-date alone returns nothing. Query a
+      // wide window and match the ex-date locally.
+      const result = await this.call('ft_v2_stock_dividends_effective', {
+        symbol: symbol.id,
+        since_date: isoDaysBefore(date, 240),
+        until_date: isoDaysBefore(date, -1),
+      })
+      if (result.state !== 'ok') {
+        if (!NO_DATA_CODES.has(result.code ?? '')) state = result.state
+        if (result.notice !== undefined) notices.push(result.notice)
+        if (noticeCode === undefined && result.code !== undefined) noticeCode = result.code
+        continue
+      }
+      const row = result.rows.find(item => String(item.ex_dividend_date ?? '') === date)
+      const ratio = row === undefined ? 0 : Number(row.cash_dividend_ratio)
+      const perShare = Number.isFinite(ratio) && ratio > 0 ? ratio / 10 : 0
+      if (perShare > 0) signals[symbol.id] = { perShare }
+    }
+    return {
+      state,
+      signals,
+      ...(notices.length === 0 ? {} : { notice: notices.join('；') }),
+      ...(noticeCode === undefined ? {} : { noticeCode }),
     }
   }
 

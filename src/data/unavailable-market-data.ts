@@ -1,4 +1,4 @@
-import type { BarsResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
 import type { MarketListResult, SymbolHit } from '../contract.js'
 
 const NOT_READY = '行情服务未就绪'
@@ -29,5 +29,9 @@ export class UnavailableMarketData implements MarketDataPort {
 
   async marketList(): Promise<MarketListResult> {
     return { state: 'failed', quotes: [], page: 1, notice: NOT_READY }
+  }
+
+  async distributions(): Promise<DistributionResult> {
+    return { state: 'failed', signals: {}, notice: NOT_READY }
   }
 }
