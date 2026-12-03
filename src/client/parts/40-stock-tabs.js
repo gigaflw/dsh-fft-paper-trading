@@ -137,7 +137,7 @@
                   h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
                   h('td', null, h('button', {
                     className: 'pt-btn', onClick: () => onSell(position), disabled: !(position.available > 0),
-                    title: position.available > 0 ? undefined : 'T+1：今日买入的股份明日可卖',
+                    title: position.available > 0 ? undefined : 'T+1：今日买入的明日可卖',
                   }, '卖出')),
                 ))),
               ))
@@ -266,7 +266,7 @@
                   },
                     h('td', null, item.symbol),
                     h('td', null, item.name ?? '—'),
-                    h('td', null, money(item.last)),
+                    h('td', null, price(item.last, item.priceDecimals)),
                     h('td', { className: tone(change ?? 0) }, change === null ? '—' : pct(change)),
                     h('td', null, h('button', { className: 'pt-btn', onClick: event => { event.stopPropagation(); void toggleShortlist(item.symbol) } }, isShortlisted(item.symbol) ? '★' : '☆')),
                   )
@@ -295,7 +295,7 @@
             className: 'pt-btn',
             onClick: () => onSell(position),
             disabled: !(position.available > 0),
-            title: position.available > 0 ? undefined : 'T+1：今日买入的股份明日可卖',
+            title: position.available > 0 ? undefined : 'T+1：今日买入的明日可卖',
           }, '卖出')),
         ))),
       )
@@ -590,7 +590,7 @@
           h('div', { className: 'pt-card-title' }, '预览'),
           h(Table, null,
             h('thead', null, h('tr', null,
-              ['代码', '名称', '目标权重', '目标金额', '股数', '金额', '费用', '实际权重', '状态'].map(label => h('th', { key: label }, label)),
+              ['代码', '名称', '目标权重', '目标金额', '数量', '金额', '费用', '实际权重', '状态'].map(label => h('th', { key: label }, label)),
             )),
             h('tbody', null, preview.rows.map(row => h('tr', { key: row.symbol },
               h('td', null, row.symbol),

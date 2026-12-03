@@ -243,13 +243,13 @@ export function applyEvent(state: AccountState, event: LedgerEvent): AccountStat
     case 'cash.dividend': {
       const { date, symbol, qty, perShare, amountCents, source } = event.payload
       state.cashCents += amountCents
-      state.income.push({ kind: 'dividend', date, amountCents, symbol, qty, perShare, source })
+      state.income.push({ kind: 'dividend', ts: event.ts, date, amountCents, symbol, qty, perShare, source })
       break
     }
     case 'cash.interest': {
       const { date, amountCents } = event.payload
       state.cashCents += amountCents
-      state.income.push({ kind: 'interest', date, amountCents, source: 'cash-rate' })
+      state.income.push({ kind: 'interest', ts: event.ts, date, amountCents, source: 'cash-rate' })
       break
     }
     case 'ledger.violation': {

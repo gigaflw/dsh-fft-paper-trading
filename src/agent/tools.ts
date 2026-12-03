@@ -39,7 +39,7 @@ const param = {
   symbols: { type: 'array', items: { type: 'string' }, description: '证券代码列表（含市场），例如 [600519.SH, 000001.SZ]' },
   side: { type: 'string', description: 'buy 或 sell' },
   type: { type: 'string', description: 'market 或 limit' },
-  qty: { type: 'number', description: '数量（股）' },
+  qty: { type: 'number', description: '数量（股/份，100 的整数倍）' },
   limitPrice: { type: 'number', description: '限价单价格' },
   price: { type: 'number', description: '无行情时的参考价（仅市价单）' },
   orderId: { type: 'string', description: '订单 ID' },
@@ -142,7 +142,7 @@ export function registerPaperTools(tools: ToolsLike, target: PaperService | Serv
         const lines = [
           renderAccount(account),
           pending.length > 0 ? `挂单 ${pending.length} 笔：\n${pending.map(renderOrder).join('\n')}` : '无挂单',
-          trades.length > 0 ? `最近成交：\n${trades.slice(0, 5).map(item => `- ${item.ts} ${item.side === 'buy' ? '买' : '卖'} ${formatSymbol(item.symbol, item.name)} ${item.qty}@${item.price.toFixed(2)}`).join('\n')}` : '无成交',
+          trades.length > 0 ? `最近成交：\n${trades.slice(0, 5).map(item => `- ${item.ts} ${item.side === 'buy' ? '买' : '卖'} ${formatSymbol(item.symbol, item.name)} ${item.qty} ${item.unit}@${item.price.toFixed(item.priceDecimals)}`).join('\n')}` : '无成交',
         ]
         return { summary: lines.join('\n\n'), data: { account, orders, trades } }
       } catch (error) {
@@ -187,7 +187,8 @@ export function registerPaperTools(tools: ToolsLike, target: PaperService | Serv
         const lines = result.quotes.map(quote => {
           // A quote recovered from the daily candles is a close, not a live tick;
           // calling it 现价 would make the model quote a stale number as current.
-          const price = quote.source === 'daily-bar' ? `收盘 ${quote.last.toFixed(2)}（日K）` : `现价 ${quote.last.toFixed(2)}`
+          const decimals = quote.priceDecimals ?? 2
+          const price = quote.source === 'daily-bar' ? `收盘 ${quote.last.toFixed(decimals)}（日K）` : `现价 ${quote.last.toFixed(decimals)}`
           return `${formatSymbol(quote.symbol, quote.name)} ${price}`
         })
         // `notice` is already a whole sentence ("免费行情额度已用尽…"), so prefixing
@@ -220,7 +221,7 @@ export function registerPaperTools(tools: ToolsLike, target: PaperService | Serv
     ...base,
     name: 'paper_stock_order',
     parameters: orderParameters,
-    description: '提交模拟买卖单：支持市价与限价；买入按 100 股整数倍，卖出受 T+1 可卖限制。',
+    description: '提交模拟买卖单：支持市价与限价；买入按 100 股/份整数倍，卖出受 T+1 可卖限制。',
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {

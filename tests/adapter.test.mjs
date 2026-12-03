@@ -250,9 +250,9 @@ test('ftshare adapter: distributions read the factor for funds and a cash amount
     async call(tool, args) {
       calls.push({ tool, args })
       if (tool === 'ft_v1_etf_adjust_factor') {
-        return { ok: true, state: 'available', rows: [{ trade_date: '20260121', adj_factor: '1.0465204278' }] }
+        return { ok: true, state: 'available', rows: [{ symbol: '510880.SH', trade_date: '20260121', adj_factor: '1.0465204278' }] }
       }
-      return { ok: true, state: 'available', rows: [{ ex_dividend_date: '2026-06-26', cash_dividend_ratio: '28.02423' }] }
+      return { ok: true, state: 'available', rows: [{ symbol: '600519.SH', ex_dividend_date: '2026-06-26', cash_dividend_ratio: '28.02423' }] }
     },
   }
   const data = new FtshareMarketData(service)
@@ -278,7 +278,7 @@ test('ftshare adapter: a factor of 1 is no distribution, and a rejected symbol i
     },
     async call(tool) {
       if (tool === 'ft_v1_etf_adjust_factor') {
-        return { ok: true, state: 'available', rows: [{ trade_date: '20260302', adj_factor: '1' }] }
+        return { ok: true, state: 'available', rows: [{ symbol: '510880.SH', trade_date: '20260302', adj_factor: '1' }] }
       }
       // A LOF has no dividend record; the upstream rejects it per symbol.
       return { ok: false, state: 'failed', rows: [], notice: { code: 'UPSTREAM_REJECTED', message: 'not an A-share stock' } }
@@ -288,4 +288,29 @@ test('ftshare adapter: a factor of 1 is no distribution, and a rejected symbol i
   const result = await data.distributions(['510880.SH', '600519.SH'], '2026-03-02')
   assert.equal(result.state, 'ok', 'one unsupported symbol must not mark the day as unknown')
   assert.deepEqual(result.signals, {})
+})
+
+test('ftshare adapter: a fund quote falls back to the ETF bar interface', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [
+        { tool: 'ft_v4_stock_realtime_day_kline' },
+        { tool: 'ft_v1_stock_candlesticks' },
+        { tool: 'ft_v1_etf_candlesticks' },
+      ]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      // The realtime endpoint is stock-only for funds, so it returns nothing.
+      if (tool !== 'ft_v1_etf_candlesticks') return { ok: true, state: 'available', rows: [] }
+      return { ok: true, state: 'available', rows: [{ close: '4.129', ts_millis: 1_760_000_000_000 }] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.quotes(['510300.SH'])
+  assert.equal(result.state, 'ok')
+  assert.equal(result.quotes[0].last, 4.129)
+  assert.ok(calls.some(call => call.tool === 'ft_v1_etf_candlesticks'))
+  assert.ok(!calls.some(call => call.tool === 'ft_v1_stock_candlesticks'), 'the stock K-line interface rejects funds')
 })

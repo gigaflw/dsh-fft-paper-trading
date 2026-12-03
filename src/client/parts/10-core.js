@@ -408,6 +408,8 @@
       buy: '买入',
       sell: '卖出',
       fee: '费用',
+      dividend: '分红',
+      interest: '利息',
     }
     const FUTURES_CASH_TYPE_TEXT = {
       open: '初始资金',
@@ -463,10 +465,10 @@
       INVALID_ARGUMENT: '参数不合法',
       INVALID_SYMBOL: '证券代码不合法',
       INVALID_QTY: '数量不合法',
-      INVALID_LOT: '买入数量必须是 100 股的整数倍',
+      INVALID_LOT: '买入数量必须是 100 股/份的整数倍',
       INSUFFICIENT_CASH: '可用资金不足',
       INSUFFICIENT_POSITION: '持仓不足',
-      T1_LOCKED: '当日买入的股份不可卖出（T+1）',
+      T1_LOCKED: '当日买入的不可卖出（T+1）',
       MAX_NOTIONAL: '超过单笔金额上限',
       ORDER_NOT_FOUND: '订单不存在',
       ORDER_NOT_PENDING: '订单不是挂单状态',

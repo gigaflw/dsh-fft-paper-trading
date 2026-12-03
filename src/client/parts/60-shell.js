@@ -490,7 +490,7 @@
         if (String(form.qty).trim() === '') return '填写数量'
         const qty = Number(form.qty)
         if (!Number.isInteger(qty) || qty <= 0) return '数量需为正整数'
-        if (form.side === 'buy' && qty % 100 !== 0) return '买入需 100 股整数倍'
+        if (form.side === 'buy' && qty % 100 !== 0) return '买入需 100 股/份整数倍'
         if (form.type === 'limit' && !(Number(form.limitPrice) > 0)) return '填写限价'
         if (session !== null && session.phase === 'auction_close') return '收盘竞价暂不支持模拟撮合'
         if (form.type === 'market' && quote === null && !(Number(form.price) > 0)) return '无行情，请填参考价'

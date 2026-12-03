@@ -505,3 +505,33 @@ test('tools: the paper_stock_* tools take an account argument instead of a bindi
     }
   })
 })
+
+test('cache: distributions are memoised per symbol and trade date', async () => {
+  const clock = 1_000_000
+  const asked = []
+  const upstream = {
+    async quotes() { return { state: 'ok', quotes: [] } },
+    async dailyBars() { return { state: 'ok', bars: [] } },
+    async minuteBars() { return { state: 'ok', bars: [] } },
+    async search() { return [] },
+    async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions(symbols, date) {
+      asked.push({ symbols: [...symbols], date })
+      return { state: 'ok', signals: Object.fromEntries(symbols.map(symbol => [symbol, { factor: 1.02 }])) }
+    },
+  }
+  const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
+
+  await cached.distributions(['510300.SH'], '2026-01-21')
+  await cached.distributions(['510300.SH'], '2026-01-21')
+  assert.equal(asked.length, 1, 'a second account holding the same instrument costs nothing')
+
+  // Another date is a different fact.
+  await cached.distributions(['510300.SH'], '2026-01-22')
+  assert.equal(asked.length, 2)
+
+  // Only the symbol that is new for that date goes upstream.
+  const mixed = await cached.distributions(['510300.SH', '600519.SH'], '2026-01-21')
+  assert.deepEqual(asked.at(-1), { symbols: ['600519.SH'], date: '2026-01-21' })
+  assert.deepEqual(Object.keys(mixed.signals).sort(), ['510300.SH', '600519.SH'])
+})

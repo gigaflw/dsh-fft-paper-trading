@@ -74,6 +74,8 @@ export type IncomeSource = 'etf-adj-factor' | 'stock-dividend' | 'cash-rate'
 /** One cash income entry, derived from a ledger event. */
 export interface IncomeRecord {
   kind: 'dividend' | 'interest'
+  /** Event time, used by the cash-flow view to interleave income with fills. */
+  ts: string
   date: string
   amountCents: number
   /** Present for dividends. */
@@ -188,7 +190,7 @@ export type LedgerEvent =
       id: string
       ts: string
       type: 'cash.interest'
-      payload: { date: string; amountCents: number; annualRate: number }
+      payload: { date: string; amountCents: number; annualRate: number; days: number }
     }
   | { seq: number; id: string; ts: string; type: 'ledger.violation'; payload: { check: string; expected: string; actual: string } }
   | { seq: number; id: string; ts: string; type: 'ledger.repaired'; payload: { dropped: number; issues?: string[] } }

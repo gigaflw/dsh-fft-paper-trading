@@ -17,7 +17,7 @@
  * @module @dsh-ft/dsh-fft-paper-trading/data/cached-market-data
  */
 
-import type { DataState, MarketListResult, Quote, SymbolHit } from '../contract.js'
+import type { DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
 import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
 
 /** Default quote lifetime: one host scheduler beat. */
@@ -27,6 +27,12 @@ const FAILURE_TTL_MS = 60_000
 /** Bars change once per trade date; a short TTL still collapses preview + order + close. */
 const DAILY_TTL_MS = 60_000
 const SEARCH_TTL_MS = 30_000
+/**
+ * A distribution is a fact about one symbol on one past date, so it cannot go
+ * stale. The TTL only bounds how long "today has published nothing yet" is
+ * remembered, which matters when several accounts close the same day.
+ */
+const DISTRIBUTION_TTL_MS = 3_600_000
 
 export interface CachedMarketDataOptions {
   /** Quote cache lifetime; the host passes the same value as its scheduler tick. */
@@ -56,6 +62,8 @@ export class CachedMarketData implements MarketDataPort {
   private flushing = false
   private readonly memo = new Map<string, { at: number; value: unknown }>()
   private readonly inflight = new Map<string, Promise<unknown>>()
+  /** `date|symbol` → the signal (or absence) that date reported. */
+  private readonly distributionsBySymbol = new Map<string, { at: number; signal?: DistributionSignal }>()
 
   constructor(private readonly inner: MarketDataPort, options: CachedMarketDataOptions = {}) {
     const configured = options.ttlMs ?? DEFAULT_QUOTE_TTL_MS
@@ -67,6 +75,7 @@ export class CachedMarketData implements MarketDataPort {
   clear(): void {
     this.quotesBySymbol.clear()
     this.memo.clear()
+    this.distributionsBySymbol.clear()
   }
 
   async quotes(symbols: string[]): Promise<QuoteResult> {
@@ -108,14 +117,36 @@ export class CachedMarketData implements MarketDataPort {
   }
 
   /**
-   * Passed straight through.
-   *
-   * A distribution is a once-a-day fact keyed by trade date, and `advanceTo`
-   * already serialises closes through the store transaction, so a cache would
-   * only risk serving yesterday's factor as today's.
+   * Per-symbol memo, so N accounts holding the same instrument cost one query
+   * per day rather than N. The key contains the trade date, which is why the
+   * cached value can never be mistaken for another day's payout.
    */
   async distributions(symbols: string[], date: string): Promise<DistributionResult> {
-    return this.inner.distributions(symbols, date)
+    const unique = [...new Set(symbols)]
+    if (unique.length === 0) return { state: 'ok', signals: {} }
+    const signals: Record<string, DistributionSignal> = {}
+    const missing: string[] = []
+    const now = this.now()
+    for (const symbol of unique) {
+      const hit = this.distributionsBySymbol.get(`${date}|${symbol}`)
+      if (hit !== undefined && now - hit.at < DISTRIBUTION_TTL_MS) {
+        if (hit.signal !== undefined) signals[symbol] = hit.signal
+        continue
+      }
+      missing.push(symbol)
+    }
+    if (missing.length === 0) return { state: 'ok', signals }
+    const result = await this.inner.distributions(missing, date)
+    if (result.state !== 'ok') {
+      // Hand back whatever the memo already knew; the service marks the day.
+      return { ...result, signals }
+    }
+    for (const symbol of missing) {
+      const signal = result.signals[symbol]
+      this.distributionsBySymbol.set(`${date}|${symbol}`, { at: now, signal })
+      if (signal !== undefined) signals[symbol] = signal
+    }
+    return { state: 'ok', signals, ...(result.notice === undefined ? {} : { notice: result.notice }) }
   }
 
   async marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult> {

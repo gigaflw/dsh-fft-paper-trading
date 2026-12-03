@@ -337,14 +337,22 @@ export function payDividends(
   return { events, state: working }
 }
 
-/** Book interest on idle cash for `days` calendar days at the account's rate. */
+/**
+ * Book interest on idle cash for `days` calendar days at the account's rate.
+ *
+ * The base is the cash at the *previous* close, not the cash left after today's
+ * trades: that is the balance that was actually on deposit for the period. Using
+ * the closing balance would pay three weekend days on cash that was spent at
+ * Monday's open, and would pay nothing when the cash was deposited on Monday.
+ */
 export function accrueInterest(state: AccountState, date: string, days: number, ts: string): EngineResult {
   const annualRate = state.settings.cashAnnualRate
-  const amountCents = interestCents(state.cashCents, annualRate, days)
+  const openingCashCents = state.dayEquity.at(-1)?.cashCents ?? state.cashCents
+  const amountCents = interestCents(openingCashCents, annualRate, days)
   if (amountCents <= 0) return { events: [], state }
   const working = clone(state)
   const events: LedgerEvent[] = []
-  append(working, events, { type: 'cash.interest', payload: { date, amountCents, annualRate } }, ts)
+  append(working, events, { type: 'cash.interest', payload: { date, amountCents, annualRate, days } }, ts)
   return { events, state: working }
 }
 

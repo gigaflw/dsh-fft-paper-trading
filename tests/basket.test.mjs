@@ -234,3 +234,18 @@ test('basket: accepts full-width digits and percent from an IME', () => {
   assert.deepEqual(parsed.rows.map(row => row.symbol), ['600519.SH', '000001.SZ'])
   assert.ok(Math.abs(parsed.rows[0].weight - 0.3) < 1e-9)
 })
+
+test('basket: a fund row pays commission only, a stock row also pays the transfer fee', () => {
+  const plan = allocate(
+    [{ symbol: '510300.SH', weight: 0.5 }, { symbol: '600519.SH', weight: 0.5 }],
+    [quote('510300.SH', 4.129), quote('600519.SH', 10)],
+    100_000_000,
+  )
+  const fund = rowOf(plan, '510300.SH')
+  const stock = rowOf(plan, '600519.SH')
+  // Half a million each: the commission is the same rate on both, the transfer
+  // fee (0.001% = 5 元 here) only applies to the stock, and stamp duty never
+  // applies to a buy.
+  assert.equal(fund.feesCents, 12_490)
+  assert.equal(stock.feesCents, 13_000)
+})

@@ -311,7 +311,7 @@ export class PaperService {
     // Interest runs first: the day's dividend was not on deposit during the
     // period the interest covers.
     const interested = this.accrueDailyInterest(state, date, at)
-    const paid = await this.accrueIncome(interested.state, date, boundary.quotes, at)
+    const paid = await this.accrueIncome(interested.state, date, at)
     const closed = closeDay(paid.state, {
       date,
       nextTradeDate: next,
@@ -341,40 +341,53 @@ export class PaperService {
   }
 
   /**
-   * Book one trade date's distributions for every held instrument.
+   * Book one trade date's distributions.
    *
-   * A missing signal means "this instrument paid nothing". A missing previous
-   * close means the payout cannot be computed, and the day is marked `skipped`
-   * rather than guessed — the snapshot records that, so a wrong number is
-   * always traceable to a data gap instead of a silent zero.
+   * Both the shares and the price come from the *previous* close, because that
+   * is the entitlement: the record date is the day before the ex-date, so
+   * shares bought on the ex-date earn nothing and shares sold on it still earn.
+   * Using today's position would both over-pay a buyer and drop a seller.
+   *
+   * A missing signal means "this instrument paid nothing". A day whose
+   * entitlement or previous close cannot be established is marked `skipped`
+   * rather than guessed, so the snapshot records a data gap instead of a zero.
+   * A partial data failure still books the payouts it did resolve: discarding
+   * them because one symbol failed would turn one instrument's gap into a
+   * portfolio-wide zero.
    */
   private async accrueIncome(
     state: AccountState,
     date: string,
-    quotes: readonly Quote[],
     ts: string,
   ): Promise<EngineResult & { status: 'ok' | 'skipped' }> {
-    const positions = Object.values(state.positions).filter(position => position.qty > 0)
-    if (positions.length === 0) return { events: [], state, status: 'ok' }
-    const result = await this.options.data.distributions(positions.map(position => position.symbol), date)
+    const previous = state.dayEquity.at(-1)
+    // The first close of an account cannot owe a distribution: nothing was held
+    // before the account existed, so there is nothing to ask the data source.
+    if (previous === undefined) return { events: [], state, status: 'ok' }
+    const entitled = (previous.positions ?? []).filter(position => position.qty > 0)
+    if (entitled.length === 0) return { events: [], state, status: 'ok' }
+    const result = await this.options.data.distributions(entitled.map(position => position.symbol), date)
+    let status: 'ok' | 'skipped' = result.state === 'ok' ? 'ok' : 'skipped'
     if (result.state !== 'ok') {
       // Quotes can be healthy while the distribution interfaces are not; keep
       // the panel's data banner for the quote path and just record the skip.
-      this.options.logger?.warn(`paper-trading: distributions unavailable for ${date}: ${result.notice ?? result.noticeCode ?? 'unknown'}`)
-      return { events: [], state, status: 'skipped' }
+      this.options.logger?.warn(`paper-trading: distributions incomplete for ${date}: ${result.notice ?? result.noticeCode ?? result.state}`)
     }
-    const previous = new Map(quotes.map(quote => [quote.symbol, quote.prevClose]))
+    const closePrices = previous.closePrices ?? {}
     const dividends: DividendInput[] = []
-    let status: 'ok' | 'skipped' = 'ok'
-    for (const position of positions) {
+    for (const position of entitled) {
       const signal = result.signals[position.symbol]
       if (signal === undefined) continue
-      const prevClose = previous.get(position.symbol)
-      if (prevClose === undefined || !Number.isFinite(prevClose) || prevClose <= 0) {
-        status = 'skipped'
-        continue
+      // A factor is a ratio of the previous close; a per-share amount is already
+      // money and must not be dropped just because the price is missing.
+      const prevClose = closePrices[position.symbol]
+      if ('factor' in signal) {
+        if (prevClose === undefined || !Number.isFinite(prevClose) || prevClose <= 0) {
+          status = 'skipped'
+          continue
+        }
       }
-      const perShare = distributionPerShare(signal, prevClose)
+      const perShare = distributionPerShare(signal, prevClose ?? 0)
       if (perShare <= 0) continue
       dividends.push({
         symbol: position.symbol,
@@ -950,7 +963,13 @@ export class PaperService {
   async marketList(input: { board?: string; page?: number; pageSize?: number } = {}) {
     const result = await this.options.data.marketList(input)
     this.noteDataProblem(result)
-    return this.sanitiseDataNotice(result, '行情暂不可用')
+    // The list is stock-only today, but the quote shape is shared: carry the
+    // same precision fact here instead of letting the panel guess the class.
+    const withDecimals = {
+      ...result,
+      quotes: result.quotes.map(quote => ({ ...quote, priceDecimals: profileOf(quote.symbol, quote.name).priceDecimals })),
+    }
+    return this.sanitiseDataNotice(withDecimals, '行情暂不可用')
   }
 
   async shortlist(): Promise<string[]> {
@@ -1034,6 +1053,16 @@ export class PaperService {
     for (const fill of state.fills) {
       const gross = fill.side === 'buy' ? -(fill.amountCents + fill.fees.totalCents) : fill.amountCents - fill.fees.totalCents
       moves.push({ ts: fill.ts, type: fill.side === 'buy' ? 'buy' : 'sell', amountCents: gross, ref: fill.orderId })
+    }
+    // Dividends and interest move cash too; without them the last balance row
+    // would disagree with the account's cash and read as "money disappeared".
+    for (const record of state.income) {
+      moves.push({
+        ts: record.ts,
+        type: record.kind === 'dividend' ? 'dividend' : 'interest',
+        amountCents: record.amountCents,
+        ...(record.symbol === undefined ? {} : { ref: record.symbol }),
+      })
     }
     // Fills and cash moves share the ledger clock; sort so the running balance
     // matches the order the events were actually applied.

@@ -61,7 +61,7 @@ export function checkOrder(
     return { ok: false, code: 'INVALID_ARGUMENT', message: '价格必须为正' }
   }
   if (draft.side === 'buy' && draft.qty % 100 !== 0) {
-    return { ok: false, code: 'INVALID_LOT', message: '买入数量必须是 100 股的整数倍' }
+    return { ok: false, code: 'INVALID_LOT', message: `买入数量必须是 100 ${profile.unit}的整数倍` }
   }
   const price = estimatePrice(draft, quote)
   if (price === null) return { ok: false, code: 'QUOTE_UNAVAILABLE', message: '没有可用行情，请刷新或填写价格' }
@@ -71,7 +71,7 @@ export function checkOrder(
   if (limit !== undefined) {
     const checked = draft.type === 'limit' ? (draft.limitPrice ?? price) : price
     if (!isWithinLimit(checked, limit)) {
-      return { ok: false, code: 'PRICE_LIMIT', message: `价格超出涨跌停范围（${limit.lower.toFixed(2)}–${limit.upper.toFixed(2)}）` }
+      return { ok: false, code: 'PRICE_LIMIT', message: `价格超出涨跌停范围（${limit.lower.toFixed(profile.priceDecimals)}–${limit.upper.toFixed(profile.priceDecimals)}）` }
     }
   }
 

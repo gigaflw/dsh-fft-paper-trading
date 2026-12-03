@@ -10,7 +10,7 @@ import type {
   Quote,
   ReviewView,
 } from '../contract.js'
-import { amountCents, roundPrice } from './money.js'
+import { amountCents, roundPrice, roundPriceTo } from './money.js'
 import { computeFees } from './fees.js'
 import { estimatePrice } from './risk.js'
 import { equityCents } from './engine.js'
@@ -20,16 +20,16 @@ import { priceLimitFor } from './price-limit.js'
 import type { AccountState, FillRecord, Order, Position } from './types.js'
 
 export function toPositionView(position: Position): AccountView['positions'][number] {
+  const profile = profileOf(position.symbol, position.name)
   const avgCost = position.qty > 0 ? position.costCents / position.qty / 100 : 0
   const marketValueCents = position.lastPrice === undefined ? position.costCents : amountCents(position.lastPrice, position.qty)
   const unrealized = marketValueCents - position.costCents
-  const profile = profileOf(position.symbol, position.name)
   return {
     symbol: position.symbol,
     name: position.name,
     qty: position.qty,
     available: position.available,
-    avgCost: roundPrice(avgCost),
+    avgCost: roundPriceTo(avgCost, profile.priceDecimals),
     lastPrice: position.lastPrice,
     marketValueCents,
     unrealizedPnlCents: unrealized,

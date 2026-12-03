@@ -82,8 +82,12 @@ export class AccountRepo extends LedgerRepoBase<AccountState, LedgerEvent> imple
       await writeSnapshot(this.store, this.backups(), 'pre-migrate')
       await this.store.replace(next)
     } catch (error) {
-      this.options.logger?.warn(`paper-trading: ledger migration could not be written, keeping the old file: ${String(error)}`)
-      return undefined
+      // The events are already migrated in memory and replay cleanly; only the
+      // rewrite failed (read-only directory, full disk). Locking the account
+      // would turn a permissions problem into "your ledger is unreadable", so
+      // keep working from memory and retry the write on the next start.
+      this.options.logger?.warn(`paper-trading: ledger migration could not be written, continuing from memory: ${String(error)}`)
+      return result.state
     }
     this.options.logger?.warn(`paper-trading: ledger migrated v${outcome.from} → v${outcome.to}`)
     return result.state

@@ -804,7 +804,7 @@
           h('div', { className: 'pt-kline-head' },
             h('div', { className: 'pt-kline-title' },
               h('div', { className: 'pt-card-title', style: { margin: 0 } }, `${symbol || '—'} K线`),
-              h('div', { className: 'pt-note' }, quote ? `${symbolText(quote)} · ${quote.source === 'daily-bar' ? '收盘' : '现价'} ${money(quote.last)}` : '等待行情'),
+              h('div', { className: 'pt-note' }, quote ? `${symbolText(quote)} · ${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}` : '等待行情'),
             ),
             h('div', { className: 'pt-rail-actions' },
               showFallback ? h('div', { className: 'pt-row', style: { flexWrap: 'nowrap', alignItems: 'center' } },

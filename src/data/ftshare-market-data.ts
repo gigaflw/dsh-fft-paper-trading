@@ -39,11 +39,14 @@ const ETF_KLINE_TOOL = 'ft_v1_etf_candlesticks'
 /** Every bar interface the adapter knows; all of them end in `candlesticks`. */
 const isBarsTool = (tool: string): boolean => tool.includes('candlesticks')
 /**
- * Rejections that mean "this instrument has no such record" rather than "the
- * data source is unavailable". One fund without a factor must not mark the
- * whole portfolio's income as skipped.
+ * The one rejection that means "this instrument has no such record".
+ *
+ * Parameter and type errors are deliberately *not* here: they mean this
+ * adapter sent a bad request, and swallowing them would book a silent zero
+ * payout while the day still reports `income: ok`. Losing a dividend quietly
+ * is worse than reporting the day as skipped.
  */
-const NO_DATA_CODES = new Set(['UPSTREAM_REJECTED', 'INVALID_ARGUMENT', 'MISSING_PARAMETER', 'INVALID_TYPE', 'UNKNOWN_PARAMETER'])
+const NO_DATA_CODES = new Set(['UPSTREAM_REJECTED'])
 
 /** ISO date `days` before `date`; a negative count moves forward. */
 function isoDaysBefore(date: string, days: number): string {
@@ -449,7 +452,7 @@ export class FtshareMarketData implements MarketDataPort {
       if (!parsed.ok) continue
       const symbol = parsed.symbol
       if (symbol.kind === 'fund') {
-        const result = await this.call('ft_v1_etf_adjust_factor', { symbol: symbol.code, trade_date: compact })
+        const result = await this.call('ft_v1_etf_adjust_factor', { symbol: symbol.id, trade_date: compact })
         if (result.state !== 'ok') {
           // A rejected request means "this fund has no factor", not that the
           // whole day is unknown; an outage or a denied key does.
@@ -458,7 +461,10 @@ export class FtshareMarketData implements MarketDataPort {
           if (noticeCode === undefined && result.code !== undefined) noticeCode = result.code
           continue
         }
-        const row = result.rows.find(item => String(item.trade_date ?? compact) === compact) ?? result.rows[0]
+        // Exact row only: a row for another symbol or another date would
+        // multiply this instrument's previous close by someone else's factor.
+        const row = result.rows.find(item =>
+          String(item.symbol ?? '') === symbol.id && String(item.trade_date ?? compact) === compact)
         const factor = row === undefined ? 1 : Number(row.adj_factor)
         if (Number.isFinite(factor) && factor > 1) signals[symbol.id] = { factor }
         continue
@@ -478,7 +484,8 @@ export class FtshareMarketData implements MarketDataPort {
         if (noticeCode === undefined && result.code !== undefined) noticeCode = result.code
         continue
       }
-      const row = result.rows.find(item => String(item.ex_dividend_date ?? '') === date)
+      const row = result.rows.find(item =>
+        String(item.ex_dividend_date ?? '') === date && String(item.symbol ?? '') === symbol.id)
       const ratio = row === undefined ? 0 : Number(row.cash_dividend_ratio)
       const perShare = Number.isFinite(ratio) && ratio > 0 ? ratio / 10 : 0
       if (perShare > 0) signals[symbol.id] = { perShare }

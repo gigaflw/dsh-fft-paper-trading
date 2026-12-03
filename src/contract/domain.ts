@@ -191,7 +191,7 @@ export interface DayReport {
 
 export interface CashFlowEntry {
   ts: string
-  type: 'open' | 'reset' | 'buy' | 'sell' | 'deposit' | 'withdraw'
+  type: 'open' | 'reset' | 'buy' | 'sell' | 'deposit' | 'withdraw' | 'dividend' | 'interest'
   amount: number
   balance: number
   ref?: string

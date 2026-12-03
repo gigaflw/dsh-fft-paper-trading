@@ -499,20 +499,24 @@ test('etf: a T+0 fund can be sold the same day, and its sell carries no stamp du
 test('income: a distribution is booked before the close snapshot', async () => {
   const home = makeHome('income-booked')
   const data = makeData()
-  const now = { current: at('2026-10-21', '10:00') }
+  const now = { current: at('2026-10-20', '10:00') }
   const { service } = makeService(home, data, now)
   try {
-    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
-    data.setBars('510300.SH', [bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    // Bought the day before the ex-date: the record date is the previous close,
+    // so this holding is entitled to the payout.
+    data.setQuote('510300.SH', 4.1, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-19', 4.1), bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
     data.distributions = async () => ({ state: 'ok', signals: { '510300.SH': { factor: 1.02 } } })
 
     await service.account()
     await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
     const cashAfterBuy = (await service.account()).cash
 
+    now.current = at('2026-10-21', '09:31')
+    await service.account()                        // closes 10-20: the record date
     now.current = at('2026-10-22', '09:31')
-    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.129 })
-    const account = await service.account()
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    const account = await service.account()        // closes 10-21: the ex-date
 
     // 4.10 × (1 − 1/1.02) per share × 1000 shares.
     const perShare = 4.1 * (1 - 1 / 1.02)
@@ -523,6 +527,23 @@ test('income: a distribution is booked before the close snapshot', async () => {
     const review = await service.review('all')
     assert.ok(Math.abs(review.income - expected) < 0.01, `review income ${review.income} vs ${expected}`)
     assert.equal(review.realizedPnl, 0, 'income is not a realized trade result')
+
+    // The payout must land *before* the snapshot and be inside its cash: an
+    // identity between two fields of the same event would pass either way.
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const dividend = events.find(event => event.type === 'cash.dividend')
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.ok(dividend !== undefined && dividend.seq < closed.seq, 'the payout is booked before the close')
+    assert.equal(closed.payload.cashCents, Math.round(cashAfterBuy * 100) + dividend.payload.amountCents)
+    assert.equal(closed.payload.income, 'ok')
+
+    // The cash-flow view has to reconcile with cash, or the last balance reads
+    // as "money disappeared".
+    const flow = await service.cashFlow()
+    const dividendRow = flow.find(row => row.type === 'dividend')
+    assert.ok(dividendRow, 'the payout appears in the cash flow')
+    assert.ok(Math.abs(flow.at(-1).balance - account.cash) < 0.01, `${flow.at(-1).balance} vs ${account.cash}`)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
@@ -531,19 +552,21 @@ test('income: a distribution is booked before the close snapshot', async () => {
 test('income: an unavailable distribution source is recorded as skipped, not guessed', async () => {
   const home = makeHome('income-skipped')
   const data = makeData()
-  const now = { current: at('2026-10-21', '10:00') }
+  const now = { current: at('2026-10-20', '10:00') }
   const { service } = makeService(home, data, now)
   try {
-    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
-    data.setBars('510300.SH', [bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    data.setQuote('510300.SH', 4.1, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-19', 4.1), bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
     data.distributions = async () => ({ state: 'failed', signals: {}, notice: 'upstream down' })
 
     await service.account()
     await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
     const cashAfterBuy = (await service.account()).cash
 
+    now.current = at('2026-10-21', '09:31')
+    await service.account()
     now.current = at('2026-10-22', '09:31')
-    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.129 })
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
     const account = await service.account()
     assert.equal(account.cash, cashAfterBuy, 'no payout may be invented')
 
@@ -632,4 +655,144 @@ test('settings: a legacy ledger without a cash rate normalises to zero', () => {
   assert.equal(normalizeSettings(legacy).cashAnnualRate, 0)
   assert.equal(normalizeSettings({ ...legacy, cashAnnualRate: 5 }).cashAnnualRate, 1, 'a typo is clamped, not replayed')
   assert.equal(normalizeSettings({ ...legacy, cashAnnualRate: -1 }).cashAnnualRate, 0)
+})
+
+test('interest: the base is the previous close cash, not what is left after today trades', async () => {
+  const home = makeHome('interest-base')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now, { ...DEFAULT_SETTINGS, initialCashCents: 10_000_000, cashAnnualRate: 0.017 })
+  try {
+    await service.account()                       // opens on 10-21
+    now.current = at('2026-10-22', '09:31')
+    await service.account()                       // closes 10-21: no previous snapshot, no interest
+
+    // Spend almost all the cash on 10-22, so the closing balance is ~1,000 元.
+    data.setQuote('600519.SH', 10, now.current.toISOString(), { prevClose: 10 })
+    await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 9_900 })
+
+    now.current = at('2026-10-23', '09:31')
+    const account = await service.account()       // closes 10-22
+
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const interest = events.find(event => event.type === 'cash.interest' && event.payload.date === '2026-10-22')
+    assert.ok(interest, 'one day of interest is still owed')
+    assert.equal(interest.payload.days, 1)
+    assert.equal(
+      interest.payload.amountCents,
+      interestCents(10_000_000, 0.017, 1),
+      'pays on the 100,000 元 that was on deposit, not on the 975 元 left after the buy',
+    )
+    assert.ok(account.cash < 100_000)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('income: the first close asks nothing and is never marked skipped', async () => {
+  const home = makeHome('income-first-close')
+  const data = makeData()
+  const now = { current: at('2026-10-21', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    let calls = 0
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    data.distributions = async () => { calls += 1; return { state: 'ok', signals: { '510300.SH': { factor: 1.02 } } } }
+
+    await service.account()
+    await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+
+    now.current = at('2026-10-22', '09:31')
+    await service.account()
+
+    // Nothing could have been held before the account existed, so the day owes
+    // nothing: no query, and no false "data gap" on the very first close.
+    assert.equal(calls, 0)
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.equal(closed.payload.income, 'ok')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('income: shares bought on the ex-date are not entitled, only the record-date holding is', async () => {
+  const home = makeHome('income-exdate-buy')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    const asked = []
+    data.setQuote('600519.SH', 10, now.current.toISOString(), { prevClose: 10 })
+    data.setBars('600519.SH', [bar('2026-10-19', 10), bar('2026-10-20', 10), bar('2026-10-21', 10)])
+    data.setQuote('510300.SH', 4.1, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-19', 4.1), bar('2026-10-20', 4.1), bar('2026-10-21', 4.129)])
+    data.distributions = async (symbols) => {
+      asked.push([...symbols].sort())
+      return { state: 'ok', signals: { '510300.SH': { factor: 1.02 } } }
+    }
+
+    await service.account()
+    await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 100 })
+    const cashAfterBuy = (await service.account()).cash
+
+    now.current = at('2026-10-21', '09:31')
+    await service.account()                      // closes 10-20: the record date
+    data.setQuote('510300.SH', 4.129, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+
+    now.current = at('2026-10-22', '09:31')
+    data.setQuote('600519.SH', 10, now.current.toISOString(), { prevClose: 10 })
+    const account = await service.account()      // closes 10-21: the ex-date
+
+    // Only the record-date holding is queried; the shares bought on the ex-date
+    // are not entitled even though they sit in the book at that close.
+    assert.deepEqual(asked.at(-1), ['600519.SH'])
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    assert.ok(!events.some(event => event.type === 'cash.dividend'))
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.equal(closed.payload.income, 'ok', 'a resolved "no payout" is not a data gap')
+    assert.ok(account.cash < cashAfterBuy, 'the second buy still spent cash')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('income: one unavailable symbol does not discard the payouts that resolved', async () => {
+  const home = makeHome('income-partial')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    data.setQuote('600519.SH', 10, now.current.toISOString(), { prevClose: 10 })
+    data.setBars('600519.SH', [bar('2026-10-19', 10), bar('2026-10-20', 10), bar('2026-10-21', 10)])
+    data.setQuote('510300.SH', 4.1, now.current.toISOString(), { name: '沪深300ETF', prevClose: 4.1 })
+    data.setBars('510300.SH', [bar('2026-10-19', 4.1), bar('2026-10-20', 4.1), bar('2026-10-21', 4.1)])
+    // The source answers for one instrument and fails overall; the resolved
+    // payout must still be booked, with the day marked as a gap.
+    data.distributions = async () => ({ state: 'failed', signals: { '510300.SH': { factor: 1.02 } }, notice: 'partial' })
+
+    await service.account()
+    await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 100 })
+    await service.place({ symbol: '510300.SH', side: 'buy', type: 'market', qty: 1000 })
+
+    now.current = at('2026-10-21', '09:31')
+    await service.account()                      // closes 10-20
+    now.current = at('2026-10-22', '09:31')
+    await service.account()                      // closes 10-21
+
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const dividends = events.filter(event => event.type === 'cash.dividend')
+    assert.equal(dividends.length, 1)
+    assert.equal(dividends[0].payload.symbol, '510300.SH')
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.equal(closed.payload.income, 'skipped', 'the day still records that the source was incomplete')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
