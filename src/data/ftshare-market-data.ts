@@ -184,7 +184,13 @@ export class FtshareMarketData implements MarketDataPort {
     if (this.known !== undefined) return this.known
     try {
       const tools = await this.service.listTools()
-      this.known = new Set(tools.map(tool => tool.tool))
+      // An empty list is not an empty catalogue: the upstream service answers
+      // `[]` instead of throwing when the tool list cannot be read (expired
+      // key, gateway down). Treating that as "no interface exists" filters
+      // every quote and bar request locally, so the failure is invisible —
+      // no upstream call, no notice, just "没有行情" until the process
+      // restarts. Unknown is the honest reading, and it costs one retry.
+      this.known = tools.length === 0 ? undefined : new Set(tools.map(tool => tool.tool))
     } catch {
       this.known = undefined
     }

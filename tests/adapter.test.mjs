@@ -186,3 +186,23 @@ test('ftshare adapter: a board beyond the scan cap says so instead of looking em
   assert.equal(star.quotes.length, 0)
   assert.match(star.notice ?? '', /翻页有上限/)
 })
+
+test('ftshare adapter: an unreadable tool list must not hide every quote', async () => {
+  // Regression: the upstream service answers `[]` (not an error) when the tool
+  // list cannot be read, e.g. an expired key. Treating that as "no interface
+  // exists" filtered every request locally — no upstream call, no notice, just
+  // "没有行情" until the process restarted.
+  const calls = []
+  const service = {
+    async listTools() { return [] },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      return { ok: true, state: 'available', rows: [{ close: '10.5', ts_millis: 1_760_000_000_000 }] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const quote = await data.quotes(['600519'])
+  assert.equal(quote.state, 'ok')
+  assert.equal(quote.quotes[0].last, 10.5)
+  assert.ok(calls.some(call => call.tool === 'ft_v4_stock_realtime_day_kline'))
+})
