@@ -488,7 +488,7 @@
           ),
           h('div', { className: 'pt-head-right' },
             h('div', { className: 'pt-topline' },
-              h(DataSourceBadge, { status: dataSource }),
+              h(DataSourceBadge, { status: dataSource, onRetry: refreshAll }),
               h(BrandPill, { state: dataSource?.state }),
             ),
             h('div', { className: 'pt-row' },
@@ -506,8 +506,8 @@
             ),
           ),
         ),
-        h(DataBanner, { status: dataSource, onRetry: refreshAll }),
-        cashOpen ? h(CashMovePanel, {
+        h(DataBanner, { status: dataSource }),
+        cashOpen ? h(CashPanelReveal, {
           available: account.cash,
           side: cashSide,
           onSide: setCashSide,
@@ -538,8 +538,8 @@
           statCell('保证金占用', money(account.margin)),
           statCell('风险度', pct(account.riskRatio), riskWarn ? 'pt-risk-high' : ''),
         ),
-        error ? h('div', { className: 'pt-error', title: error.detail || undefined }, error.text) : null,
-        notice ? h('div', { className: 'pt-note' }, notice) : null,
+        error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined }, error.text)) : null,
+        notice ? h(Reveal, null, h('div', { className: 'pt-note' }, notice)) : null,
         tab === 'trade'
           ? h('div', {
             className: 'pt-workspace pt-workspace-futures',

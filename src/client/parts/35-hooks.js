@@ -30,6 +30,77 @@
     }
 
     /**
+     * Scroll room below the last card so it can be brought to the middle.
+     *
+     * A panel that only just fits its window cannot be scrolled at all, which is
+     * exactly when a reader wants the lowest card (the order book, a table) in
+     * the middle of the screen. The tail is therefore measured from that card
+     * instead of from an overflow test: enough room is added for the card's
+     * centre to reach the viewport centre. Cards inside the sticky K-line rail
+     * are skipped — they do not travel with the scroll.
+     *
+     * The dashboard owning the root never re-renders when a child loads data or
+     * switches tab, so the measurement is driven by the DOM: a ResizeObserver on
+     * the scrolling box and on the content, plus a child-list observer that
+     * re-targets when the other account replaces the content element.
+     */
+    function useTailSpace(rootRef) {
+      const [tail, setTail] = useState(0)
+      useEffect(() => {
+        const root = rootRef.current
+        if (root === null) return
+        let observed = null
+        const measure = () => {
+          const inner = root.querySelector('.pt-inner')
+          if (inner === null) {
+            setTail(0)
+            return
+          }
+          const style = window.getComputedStyle(inner)
+          const padding = parseFloat(style.paddingBottom) || 0
+          const contentBottom = inner.getBoundingClientRect().bottom - padding
+          const cards = [...inner.querySelectorAll('.pt-card')].filter(node =>
+            node.closest('.pt-kline-rail') === null && node.getBoundingClientRect().height > 0)
+          const lowest = cards.reduce((best, node) => {
+            const box = node.getBoundingClientRect()
+            return best === null || box.bottom > best.bottom ? box : best
+          }, null)
+          const fallback = inner.lastElementChild === null ? null : inner.lastElementChild.getBoundingClientRect()
+          const box = lowest ?? (fallback !== null && fallback.height > 0 ? fallback : null)
+          if (box === null) {
+            setTail(0)
+            return
+          }
+          const needed = Math.round((root.clientHeight - box.height) / 2 - (contentBottom - box.bottom))
+          setTail(Math.max(24, Math.min(needed, Math.round(root.clientHeight * 0.6))))
+        }
+        const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+        const attach = () => {
+          const inner = root.querySelector('.pt-inner')
+          if (inner !== observed) {
+            if (observed !== null) resize?.unobserve(observed)
+            observed = inner
+            if (inner !== null) resize?.observe(inner)
+          }
+          measure()
+        }
+        resize?.observe(root)
+        attach()
+        const mutations = typeof MutationObserver === 'function'
+          ? new MutationObserver(attach)
+          : undefined
+        mutations?.observe(root, { childList: true, subtree: true })
+        window.addEventListener('resize', attach)
+        return () => {
+          resize?.disconnect()
+          mutations?.disconnect()
+          window.removeEventListener('resize', attach)
+        }
+      }, [rootRef])
+      return tail
+    }
+
+    /**
      * One account's free-form notes: load on account/tab switch, debounce the
      * edits, flush on the way out. The model has no tool for this text.
      *

@@ -170,6 +170,104 @@ try {
   assert('limit draft blocks an empty price', stock.limitSubmitDisabled === true)
   await shot('stock-trade.png')
 
+  // 1a. 横幅只承载配置态；行情失败只改灯与浮层卡片，且不移动版面
+  const badgeSnapshot = async () => evaluate(`(() => {
+    const badge = document.querySelector('.pt-source')
+    const banner = document.querySelector('.pt-data-banner')
+    const workspace = document.querySelector('.pt-workspace')
+    const dot = document.querySelector('.pt-source-dot')
+    const card = document.querySelector('.pt-source-card')
+    const root = document.querySelector('.pt-root')
+    const inner = document.querySelector('.pt-inner')
+    return {
+      text: badge === null ? '' : badge.textContent,
+      tone: badge === null ? '' : badge.getAttribute('data-tone'),
+      problem: badge === null || badge.getAttribute('data-problem') === null ? '' : badge.getAttribute('data-problem'),
+      banner: banner === null ? null : banner.textContent,
+      offsetTop: workspace === null ? -1 : workspace.offsetTop,
+      dot: dot === null ? '' : getComputedStyle(dot).backgroundColor,
+      card: card === null ? '' : card.textContent,
+      cardPosition: card === null ? '' : getComputedStyle(card).position,
+      padBottom: inner === null ? '' : getComputedStyle(inner).paddingBottom,
+      maxScroll: root === null ? -1 : root.scrollHeight - root.clientHeight,
+    }
+  })()`)
+  const clickHeaderButton = label => evaluate(`(() => {
+    const button = [...document.querySelectorAll('.pt-btn')].find(item => item.textContent === ${JSON.stringify(label)})
+    if (button === undefined) return false
+    button.click()
+    return true
+  })()`)
+
+  const badgeFree = await badgeSnapshot()
+  assert('config state still gets a banner', typeof badgeFree.banner === 'string' && badgeFree.banner.includes('免费档'), JSON.stringify(badgeFree.banner))
+  assert('free tier shows the warning tone', badgeFree.tone === 'warn', badgeFree.tone)
+  assert('free tier has no data problem attached', badgeFree.problem === '', badgeFree.problem)
+
+  // 关闭横幅：记忆到 localStorage，且内容随之收起
+  await evaluate(`(() => { const banner = document.querySelector('.pt-data-banner'); const button = banner === null ? undefined : [...banner.querySelectorAll('.pt-btn')].find(item => item.textContent === '关闭'); button?.click(); return button !== undefined })()`)
+  await new Promise(done => setTimeout(done, 400))
+  const badgeDismissed = await badgeSnapshot()
+  // Everything after this point compares against the collapsed page: the banner
+  // itself legitimately leaves the flow, and that is the one allowed shift.
+  const baselineTop = badgeDismissed.offsetTop
+  assert('dismissing the banner remembers the reason', await evaluate("localStorage.getItem('paper-trading:data-banner-dismissed')") === 'no-key')
+  assert('dismissed banner leaves no block behind', badgeDismissed.banner === null, JSON.stringify(badgeDismissed.banner))
+
+  // 注入一次额度用尽：只允许出现在灯和卡片里
+  await evaluate(`(() => { window.__dataProblem = { reason: 'quota', message: '［用户通知］最近 1 天最多访问 500 次 https://ftai.chat/ftshare', at: new Date().toISOString() }; return true })()`)
+  await clickHeaderButton('刷新')
+  await new Promise(done => setTimeout(done, 500))
+  const badgeProblem = await badgeSnapshot()
+  assert('a live failure never becomes a banner', badgeProblem.banner === null, JSON.stringify(badgeProblem.banner))
+  assert('the badge names the live failure', badgeProblem.text.includes('行情额度用尽'), badgeProblem.text)
+  assert('a spent allowance is a warning, not an error', badgeProblem.tone === 'warn', badgeProblem.tone)
+  assert('the badge carries the problem reason', badgeProblem.problem === 'quota', badgeProblem.problem)
+  assert('warn dot uses the warning colour', badgeProblem.dot === 'rgb(138, 100, 16)', badgeProblem.dot)
+  assert('a live failure does not move the workspace', badgeProblem.offsetTop === baselineTop, badgeProblem.offsetTop + ' vs ' + baselineTop)
+
+  // 悬停展开卡片：内容带原因、时间、清洗后的原文与去向
+  await evaluate("document.querySelector('.pt-source-wrap')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))")
+  await new Promise(done => setTimeout(done, 400))
+  const hovered = await badgeSnapshot()
+  assert('hovering the badge opens the card', hovered.card.includes('行情额度已用尽'), hovered.card)
+  assert('the card says when the failure was recorded', hovered.card.includes('最近一次取行情失败：'), hovered.card)
+  assert('the card explains what to do', hovered.card.includes('额度滚动恢复'), hovered.card)
+  assert('the card drops upstream links', !hovered.card.includes('http'), hovered.card)
+  assert('the card floats above the flow', hovered.cardPosition === 'absolute', hovered.cardPosition)
+  assert('opening the card does not move the workspace', hovered.offsetTop === baselineTop, hovered.offsetTop + ' vs ' + baselineTop)
+
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+  await new Promise(done => setTimeout(done, 200))
+  assert('Escape closes the card', (await badgeSnapshot()).card === '')
+
+  // 恢复：灯回到配置态，失败不留痕
+  await evaluate('window.__dataProblem = null')
+  await clickHeaderButton('刷新')
+  await new Promise(done => setTimeout(done, 500))
+  const badgeRestored = await badgeSnapshot()
+  assert('recovering clears the badge problem', badgeRestored.problem === '' && badgeRestored.text === '免费档', JSON.stringify(badgeRestored))
+  assert('the dismissed banner stays dismissed', badgeRestored.banner === null)
+  assert('the recovered page is still not shifted', badgeRestored.offsetTop === baselineTop, badgeRestored.offsetTop + ' vs ' + baselineTop)
+
+  // 尾部留白：滚到底时最低那张卡应能落到视口中央（内容刚好一屏也要能滚）
+  const centered = await evaluate(`(() => {
+    const root = document.querySelector('.pt-root')
+    const inner = root.querySelector('.pt-inner')
+    root.scrollTop = 1e6
+    const cards = [...inner.querySelectorAll('.pt-card')].filter(node => node.closest('.pt-kline-rail') === null && node.getBoundingClientRect().height > 0)
+    const lowest = cards.reduce((best, node) => best === null || node.getBoundingClientRect().bottom > best.getBoundingClientRect().bottom ? node : best, null)
+    const box = lowest.getBoundingClientRect()
+    const view = root.getBoundingClientRect()
+    return {
+      card: lowest.className,
+      maxScroll: Math.round(root.scrollTop),
+      pad: Math.round(parseFloat(getComputedStyle(inner).paddingBottom)),
+      centerDelta: Math.round((box.top + box.height / 2) - (view.top + root.clientHeight / 2)),
+    }
+  })()`)
+  assert('the lowest card can be brought to the middle', centered.maxScroll > 0 && Math.abs(centered.centerDelta) <= 40, JSON.stringify(centered))
+
   // 1b. 分栏尺寸：K 线栏拖宽、双击复位、键盘、折叠展开、高度预设
   const measureWidth = selector => evaluate(`Math.round(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().width ?? 0)`)
   const handlePoint = selector => evaluate(`(() => {

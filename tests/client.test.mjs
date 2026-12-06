@@ -333,19 +333,30 @@ test('browser bundle: inline 资金 panel moves cash on both accounts', () => {
 
 test('browser bundle: header badge carries the four data-source states', () => {
   for (const text of ['数据源正常', '免费档', '无数据源', '数据源无效']) {
-    assert.ok(source.includes(`'${text}'`), `missing badge copy: ${text}`)
+    assert.ok(source.includes("'" + text + "'"), 'missing badge copy: ' + text)
   }
   assert.match(source, /function DataSourceBadge/)
+  assert.match(source, /function dataSourceCard/)
   assert.match(source, /\.pt-source \{/)
   // The badge has no padding: bottom-aligning it against the padded buttons
   // lifts its text, so it must sit on the row's centre line instead.
   assert.match(source, /\.pt-source \{[^}]*align-self:center/)
-  assert.match(source, /\.pt-source\[data-state="configured"\] \.pt-source-dot/)
-  assert.match(source, /\.pt-source\[data-state="invalid"\] \.pt-source-dot/)
+  // Colour answers "do I have to act": green nothing, orange self-healing or
+  // degraded, red a broken credential, grey no source at all.
+  assert.match(source, /configured: 'success', free: 'warn', none: 'neutral', invalid: 'error'/)
+  assert.match(source, /'invalid-key': 'error'/)
+  assert.match(source, /\.pt-source\[data-tone="success"\] \.pt-source-dot/)
+  assert.match(source, /\.pt-source\[data-tone="error"\] \.pt-source-dot/)
+  // A spent allowance heals by itself, so it is a warning, not an error.
+  assert.match(source, /quota: 'warn'/)
+  // A fixed track keeps the top line from re-wrapping between two labels.
+  assert.match(source, /min-width:6\.5em/)
+  // The badge opens a card above the flow instead of a native tooltip.
+  assert.match(source, /className: 'pt-source-card'/)
+  assert.match(source, /position:absolute; top:calc\(100% \+ 8px\)/)
   // Both dashboards refresh the badge inside the account bundle they already poll.
   assert.equal(source.match(/(?:rpc|request)\('market\/data-source'\)/g).length, 2)
 })
-
 
 test('browser bundle: the header carries the FTShare brand entry', () => {
   assert.ok(source.includes("const BRAND_LANDING_URL = 'https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
@@ -370,7 +381,7 @@ test('browser bundle: the header carries the FTShare brand entry', () => {
   assert.equal(source.match(/h\(BrandPill, \{ state: dataSource\?\.state \}\)/g).length, 2)
   assert.equal(source.match(/className: 'pt-head-right'/g).length, 2)
   assert.equal(source.match(/className: 'pt-topline'/g).length, 2)
-  assert.match(source, /h\('div', \{ className: 'pt-topline' \},\n\s*h\(DataSourceBadge, \{ status: dataSource \}\),/)
+  assert.match(source, /h\('div', \{ className: 'pt-topline' \},\n\s*h\(DataSourceBadge, \{ status: dataSource, onRetry: refreshAll \}\),/)
 })
 
 test('browser bundle: a degraded trading calendar is visible in the header', () => {
@@ -380,34 +391,42 @@ test('browser bundle: a degraded trading calendar is visible in the header', () 
   assert.match(source, /calendar\?\.source === 'fallback'/)
 })
 
-test('browser bundle: a data problem becomes an actionable, dismissible banner', () => {
+test('browser bundle: banners carry configuration only, failures live on the badge', () => {
   assert.match(source, /function DataBanner/)
   assert.match(source, /function bannerModel/)
   assert.match(source, /DATA_BANNER_DISMISS_KEY/)
   assert.match(source, /paper-trading:data-banner-dismissed/)
+  // The banner must never read a live problem: the recorded problem is cleared by
+  // any successful call, so a banner for it would appear and vanish between polls
+  // and move the page. Slice the function body and prove the field is absent.
+  const banner = sliceBetween('function bannerModel', 'const DATA_SOURCE_TONE')
+  assert.ok(!banner.includes('problem'), 'bannerModel must not read status.problem')
+  for (const copy of ['行情数据服务未安装', '免费档：报价取日K收盘', 'FtShare 数据源无法使用']) {
+    assert.ok(banner.includes(copy), 'missing banner copy: ' + copy)
+  }
+  // Failure copy moved to the card, which never enters the document flow.
+  for (const copy of ['行情额度已用尽', '当前套餐未开通实时行情', '行情服务暂时不可用', '行情服务上游异常']) {
+    assert.ok(source.includes(copy), 'missing card copy: ' + copy)
+  }
+  assert.match(source, /function dataProblemRemedy/)
+  assert.ok(source.includes('额度用尽期间取不到报价，挂单不参与撮合'), 'quota must name the matching pause')
   // The banner names the settings section instead of linking out: the settings
   // card already carries the signup link, and a second URL drifts from it. The
   // only outbound landing URL in the browser bundle is the header brand entry.
   assert.match(source, /const KEY_SETTINGS = '设置 → 金融终端'/)
   assert.equal(source.split('ftai.chat').length - 1, 1, 'the banner must not carry its own signup URL')
   assert.ok(!source.includes('获取 API Key'), 'no external-link action in the banner')
-  for (const copy of ['免费额度已用尽', '当前套餐未开通实时行情', '行情服务暂时不可用', '行情数据服务未安装']) {
-    assert.ok(source.includes(copy), `missing banner copy: ${copy}`)
-  }
   // Copied from the settings nav tree (金融终端) and its 访问凭据 card.
   assert.match(source, /实时行情需 FtShare Key，申请后 → \$\{KEY_SETTINGS\} 填入。/)
-  assert.match(source, /点右上「申请 FtShare Key」，申请后到 \$\{KEY_SETTINGS\} 填入/)
   assert.match(source, /在 \$\{KEY_SETTINGS\} 检查 API Key/)
-  // The anonymous allowance rolls over 24 hours, so the banner must not say 今日.
+  // The anonymous allowance rolls over 24 hours, so the copy must not say 今日.
   assert.ok(!source.includes('今日免费行情额度'), 'quota copy must not claim a calendar day')
-  // No-key guidance must not be mistaken for a plan problem: they use different reasons.
   assert.ok(source.includes("'FtShare 实时'"), 'realtime quotes say 实时 next to 免费版')
   assert.match(source, /const quoteUpdateText = quote =>/)
   assert.match(source, /date\.slice\(5\)/)
   assert.match(source, /case 'plan-denied'/)
   assert.match(source, /case 'quota'/)
-  assert.match(source, /const noKeyBanner =/)
-  // A keyless user hitting a paid interface (401) must get the key hint, not
-  // the "key invalid" banner.
-  assert.ok((source.match(/status\.state === 'free'\s*\n?\s*\? noKeyBanner/g) ?? []).length >= 2)
+  // A keyless reader hitting a paid interface (401) must get the key hint, not
+  // "key invalid": the remedy branches on the configured state first.
+  assert.match(source, /reason === 'invalid-key' && state === 'free'/)
 })

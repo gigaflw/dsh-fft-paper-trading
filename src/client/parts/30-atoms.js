@@ -75,63 +75,203 @@
       )
     }
 
-    /**
-     * Header badge for the data source. `null` until the host has answered, so
-     * the header never flashes a guess; a status `message` (failed validation,
-     * unreadable settings) is appended to the tooltip only.
-     *
-     * A recorded quote failure overrides the configuration reading: the badge
-     * answers "can quotes be fetched now", and "数据源正常" next to a quota
-     * banner would contradict the banner right below it.
-     */
-    function DataSourceBadge({ status }) {
-      if (status === null || status === undefined) return null
-      const base = DATA_SOURCE_STATE[status.state] ?? DATA_SOURCE_STATE.none
-      const problem = status.problem
-      const failure = problem === undefined || problem === null
-        ? undefined
-        : DATA_PROBLEM_STATE[problem.reason] ?? '取数失败'
-      const state = failure === undefined
-        ? base
-        : { text: `行情${failure}`, title: `最近一次取行情失败：${failure}` }
-      const title = state === base && status.message !== undefined && status.message !== ''
-        ? `${state.title}（${status.message}）`
-        : state.title
-      return h('span', {
-        className: 'pt-source', 'data-state': status.state, title, 'aria-label': `数据源：${state.text}`,
-      },
-        h('span', { className: 'pt-source-dot', 'aria-hidden': 'true' }),
-        h('span', null, state.text))
+    /** Respect the OS motion preference for every height reveal. */
+    function prefersReducedMotion() {
+      try {
+        return window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true
+      } catch {
+        return false
+      }
     }
 
     /**
-     * Actionable data banner. Dismissal is remembered per reason, so the same
-     * cause stays quiet until it changes (then the new reason shows again).
-     * The copy names the settings section instead of linking out — see
-     * {@link KEY_SETTINGS}.
+     * Height-easing wrapper for blocks that enter the document flow.
+     *
+     * A block that mounts at its natural height moves everything below it by its
+     * own height in a single frame. Mounting at zero height and animating to the
+     * measured height turns that jump into a slide. The first paint is already
+     * collapsed, so the full block never flashes.
      */
-    function DataBanner({ status, onRetry }) {
+    function Reveal({ children }) {
+      const ref = useRef(null)
+      const instant = prefersReducedMotion()
+      useEffect(() => {
+        const node = ref.current
+        if (node === null) return
+        if (instant) {
+          node.style.height = ''
+          node.style.overflow = ''
+          return
+        }
+        const height = node.scrollHeight
+        if (!(height > 0)) {
+          node.style.height = ''
+          node.style.overflow = ''
+          return
+        }
+        const animation = node.animate(
+          [{ height: '0px', opacity: 0 }, { height: `${height}px`, opacity: 1 }],
+          { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' },
+        )
+        animation.addEventListener('finish', () => {
+          node.style.height = ''
+          node.style.overflow = ''
+        })
+      }, [])
+      return h('div', {
+        ref,
+        className: 'pt-reveal',
+        style: instant ? undefined : { height: 0, overflow: 'hidden' },
+      }, children)
+    }
+
+    /**
+     * Header badge for the data source: a status light that opens a card.
+     *
+     * The badge is the whole error surface for live failures. Configuration
+     * states still get a banner, but a live failure cannot use one: the recorded
+     * problem is cleared by any successful call, so a banner would appear and
+     * vanish between two polls and move the page under the reader. The card is
+     * positioned above the flow, so opening it never changes layout.
+     */
+    function DataSourceBadge({ status, onRetry }) {
+      const card = dataSourceCard(status)
+      const base = status === null || status === undefined
+        ? null
+        : DATA_SOURCE_STATE[status.state] ?? DATA_SOURCE_STATE.none
+      const problem = status === null || status === undefined ? undefined : status.problem
+      const shortText = base === null
+        ? ''
+        : problem === undefined || problem === null
+          ? base.text
+          : `行情${DATA_PROBLEM_STATE[problem.reason] ?? '取数失败'}`
+      const [open, setOpen] = useState(false)
+      const wrap = useRef(null)
+      const openTimer = useRef(null)
+      const closeTimer = useRef(null)
+
+      const clearTimers = () => {
+        if (openTimer.current !== null) {
+          clearTimeout(openTimer.current)
+          openTimer.current = null
+        }
+        if (closeTimer.current !== null) {
+          clearTimeout(closeTimer.current)
+          closeTimer.current = null
+        }
+      }
+      const openNow = () => {
+        clearTimers()
+        setOpen(true)
+      }
+      const closeSoon = () => {
+        clearTimers()
+        closeTimer.current = setTimeout(() => setOpen(false), 120)
+      }
+      const openOnHover = () => {
+        clearTimers()
+        openTimer.current = setTimeout(() => setOpen(true), 150)
+      }
+      useEffect(() => clearTimers, [])
+      useEffect(() => {
+        if (!open) return () => {}
+        const onPointer = event => {
+          if (wrap.current !== null && !wrap.current.contains(event.target)) setOpen(false)
+        }
+        const onKey = event => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointer)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('pointerdown', onPointer)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+
+      if (card === null) return null
+      return h('span', {
+        className: 'pt-source-wrap',
+        ref: wrap,
+        onMouseEnter: openOnHover,
+        onMouseLeave: closeSoon,
+      },
+        h('button', {
+          type: 'button',
+          className: 'pt-source',
+          'data-state': status.state,
+          'data-tone': card.tone,
+          'data-problem': problem === undefined || problem === null ? undefined : problem.reason,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-label': `数据源：${shortText}`,
+          onClick: event => {
+            event.preventDefault()
+            if (open) setOpen(false)
+            else openNow()
+          },
+          onFocus: openNow,
+          onBlur: event => {
+            if (wrap.current !== null && event.relatedTarget !== null && wrap.current.contains(event.relatedTarget)) return
+            closeSoon()
+          },
+        },
+          h('span', { className: 'pt-source-dot', 'aria-hidden': 'true' }),
+          h('span', null, shortText)),
+        open
+          ? h('div', { className: 'pt-source-card', role: 'dialog', 'aria-label': '数据源状态' },
+            h('div', { className: 'pt-source-card-title' }, card.title),
+            card.meta === '' ? null : h('div', { className: 'pt-source-card-meta' }, card.meta),
+            card.raw === '' ? null : h('div', { className: 'pt-source-card-raw' }, card.raw),
+            h('div', { className: 'pt-source-card-note' }, card.remedy),
+            card.retry ? h('button', { className: 'pt-btn', onClick: () => onRetry?.() }, '重试') : null,
+          )
+          : null,
+      )
+    }
+
+    /**
+     * Configuration-only banner: no data service, no key, or an unusable key.
+     *
+     * These states come from the settings probe rather than from a quote
+     * failure, so the banner appears when the user changes something and never
+     * flickers on a poll. Dismissal is remembered per reason: the banner is a
+     * first-run hint, not a permanent nag. It still eases in and out, because it
+     * is the one block that may legitimately enter the flow.
+     */
+    function DataBanner({ status }) {
       const model = bannerModel(status)
       const [dismissed, setDismissed] = useState(readBannerDismissal)
+      const box = useRef(null)
       if (model === null || model.id === dismissed) return null
       const dismiss = () => {
-        try {
-          window.localStorage.setItem(DATA_BANNER_DISMISS_KEY, model.id)
-        } catch {
-          // Private mode: the banner simply reappears next render.
+        const remember = () => {
+          try {
+            window.localStorage.setItem(DATA_BANNER_DISMISS_KEY, model.id)
+          } catch {
+            // Private mode: the banner simply reappears next render.
+          }
+          setDismissed(model.id)
         }
-        setDismissed(model.id)
+        const node = box.current
+        if (node === null || prefersReducedMotion()) {
+          remember()
+          return
+        }
+        node.style.overflow = 'hidden'
+        const animation = node.animate(
+          [{ height: `${node.getBoundingClientRect().height}px`, opacity: 1 }, { height: '0px', opacity: 0 }],
+          { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' },
+        )
+        animation.addEventListener('finish', remember)
       }
-      return h('div', { className: 'pt-data-banner', 'data-tone': model.tone },
-        h('div', { style: { minWidth: 0 } },
-          h('div', { className: 'pt-data-banner-title' }, model.title),
-          h('div', { className: 'pt-note' }, model.detail)),
-        h('div', { className: 'pt-data-banner-actions' },
-          model.actions.includes('retry')
-            ? h('button', { className: 'pt-btn', onClick: onRetry }, '重试')
-            : null,
-          h('button', { className: 'pt-btn', onClick: dismiss, title: '本类原因不再提示' }, '关闭'),
-        ))
+      return h(Reveal, null,
+        h('div', { ref: box, className: 'pt-data-banner', 'data-tone': model.tone },
+          h('div', { style: { minWidth: 0 } },
+            h('div', { className: 'pt-data-banner-title' }, model.title),
+            h('div', { className: 'pt-note' }, model.detail)),
+          h('div', { className: 'pt-data-banner-actions' },
+            h('button', { className: 'pt-btn', onClick: dismiss, title: '本类原因不再提示' }, '关闭'))))
     }
 
     /**
@@ -215,6 +355,10 @@
      * otherwise stay there forever; the input lets the user pick the starting
      * cash in the same step, and reuses the cash panel's atoms.
      */
+    /** The cash and reset panels are the biggest flow inserts; ease them in. */
+    const CashPanelReveal = props => h(Reveal, null, h(CashMovePanel, props))
+    const ResetPanelReveal = props => h(Reveal, null, h(ResetPanel, props))
+
     function ResetPanel({ initialCash, amount, onAmount, busy, onCancel, onSubmit }) {
       const cents = cashAmountCents(amount)
       const reason = cents === null ? '初始资金需为正数' : ''

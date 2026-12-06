@@ -7,7 +7,13 @@
     function Dashboard({ renderSlot } = {}) {
       const [accountMode, setAccountMode] = useState('stock')
       const accountSwitch = h(AccountSwitch, { mode: accountMode, onChange: setAccountMode })
-      return h('div', { className: 'pt-root' },
+      const rootRef = useRef(null)
+      const tail = useTailSpace(rootRef)
+      return h('div', {
+        className: 'pt-root',
+        ref: rootRef,
+        style: tail > 0 ? { '--pt-tail': `${tail}px` } : undefined,
+      },
         h('style', null, CSS),
         accountMode === 'futures'
           ? h(FuturesDashboard, { accountSwitch })
@@ -542,7 +548,7 @@
             ),
             h('div', { className: 'pt-head-right' },
               h('div', { className: 'pt-topline' },
-                h(DataSourceBadge, { status: dataSource }),
+                h(DataSourceBadge, { status: dataSource, onRetry: refreshAll }),
                 h(BrandPill, { state: dataSource?.state }),
               ),
               h('div', { className: 'pt-row' },
@@ -579,8 +585,8 @@
               ),
             ),
           ),
-          h(DataBanner, { status: dataSource, onRetry: refreshAll }),
-          cashOpen ? h(CashMovePanel, {
+          h(DataBanner, { status: dataSource }),
+          cashOpen ? h(CashPanelReveal, {
             available: account.cash,
             side: cashSide,
             onSide: setCashSide,
@@ -593,7 +599,7 @@
             },
             onSubmit: moveCash,
           }) : null,
-          resetOpen ? h(ResetPanel, {
+          resetOpen ? h(ResetPanelReveal, {
             initialCash: account.initialCash,
             amount: resetCash,
             onAmount: setResetCash,
@@ -630,8 +636,8 @@
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '累计盈亏'), h('div', { className: `pt-stat-value ${tone(account.pnl)}` }, signed(account.pnl))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '今日盈亏'), h('div', { className: `pt-stat-value ${tone(account.todayPnl)}` }, signed(account.todayPnl))),
           ),
-          error ? h('div', { className: 'pt-error', title: error.detail || undefined }, error.text) : null,
-          notice ? h('div', { className: 'pt-note' }, notice) : null,
+          error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined }, error.text)) : null,
+          notice ? h(Reveal, null, h('div', { className: 'pt-note' }, notice)) : null,
           h('div', {
             className: 'pt-workspace',
             'data-rail-width': layout.rail === null ? undefined : String(layout.rail),

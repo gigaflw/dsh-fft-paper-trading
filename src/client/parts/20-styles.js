@@ -22,7 +22,7 @@
         font-size:var(--dsh-content-font-size-secondary, 13px); line-height:1.5; container:paper-panel / inline-size; }
       .pt-inner { display:flex; flex-direction:column; gap:10px; box-sizing:border-box;
         width:100%; margin:0 auto;
-        padding:calc(28px + var(--dsh-frame-top-clearance, 0px)) clamp(16px, 2.2vw, 40px) 24px; }
+        padding:calc(28px + var(--dsh-frame-top-clearance, 0px)) clamp(16px, 2.2vw, 40px) max(24px, var(--pt-tail, 0px)); }
       .pt-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap;
         padding-bottom:8px; border-bottom:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.12)); }
       .pt-title { font-size:16px; font-weight:500; letter-spacing:-.01em; margin:0; }
@@ -79,13 +79,35 @@
          while a button keeps the UA's smaller normal line-height; bottom
          alignment would lift the badge text away from the button labels. Sit on
          the row's centre line instead, the same one the padded buttons use. */
+      .pt-source-wrap { position:relative; display:inline-flex; align-items:center; }
       .pt-source { display:inline-flex; align-items:center; gap:5px; font-size:12px;
-        align-self:center; color:var(--dsw-alias-label-secondary, #49525f); white-space:nowrap; }
-      .pt-source-dot { width:7px; height:7px; border-radius:50%;
+        align-self:center; color:var(--dsw-alias-label-secondary, #49525f); white-space:nowrap;
+        appearance:none; border:0; padding:0; background:none; font-family:inherit;
+        /* A fixed track keeps the top line from re-wrapping when the text flips
+           between 免费档 and 行情套餐未开通. */
+        min-width:6.5em; text-align:left; cursor:pointer; }
+      .pt-source:hover, .pt-source[aria-expanded="true"] { color:var(--dsw-alias-label-primary, #171b22); }
+      .pt-source-dot { width:7px; height:7px; border-radius:50%; flex:0 0 auto;
         background:var(--dsw-alias-label-tertiary, #8b93a1); }
-      .pt-source[data-state="configured"] .pt-source-dot { background:var(--dsw-alias-state-success-primary, #2f6b47); }
-      .pt-source[data-state="free"] .pt-source-dot { background:var(--dsw-alias-state-warn-primary, #8a6410); }
-      .pt-source[data-state="invalid"] .pt-source-dot { background:var(--dsw-alias-state-error-primary, #a33b2a); }
+      /* The dot answers "do I have to do anything": grey = no source, orange =
+         degraded or self-healing, red = a credential has to be fixed. */
+      .pt-source[data-tone="success"] .pt-source-dot { background:var(--dsw-alias-state-success-primary, #2f6b47); }
+      .pt-source[data-tone="warn"] .pt-source-dot { background:var(--dsw-alias-state-warn-primary, #8a6410); }
+      .pt-source[data-tone="error"] .pt-source-dot { background:var(--dsw-alias-state-error-primary, #a33b2a); }
+      .pt-source-card { position:absolute; top:calc(100% + 8px); right:0; z-index:30;
+        width:340px; max-width:calc(100vw - 56px); box-sizing:border-box;
+        display:flex; flex-direction:column; gap:6px; text-align:left;
+        padding:10px 12px; border-radius:var(--dsw-radius-sm, 8px);
+        border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.14));
+        background:var(--dsw-alias-bg-layer-2, #f7f8fa);
+        box-shadow:0 10px 28px rgba(16, 20, 32, .14); }
+      .pt-source-card-title { font-size:12px; font-weight:500; color:var(--dsw-alias-label-primary, #171b22); }
+      .pt-source-card-meta { font-size:11px; color:var(--dsw-alias-label-secondary, #49525f);
+        font-variant-numeric:tabular-nums; }
+      .pt-source-card-raw { font-size:11px; line-height:1.5; color:var(--dsw-alias-label-tertiary, #8b93a1);
+        word-break:break-word; }
+      .pt-source-card-note { font-size:12px; line-height:1.5; color:var(--dsw-alias-label-primary, #171b22); }
+      .pt-source-card .pt-btn { align-self:flex-start; margin-top:2px; }
       .pt-data-banner { display:flex; gap:10px; justify-content:space-between; align-items:flex-start;
         padding:8px 10px; border-radius:var(--dsw-radius-sm, 8px);
         border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.14));
@@ -308,7 +330,8 @@
         .pt-chart { height:96px; }
       }
       @container paper-panel (max-width: 520px) {
-        .pt-inner { padding-left:12px; padding-right:12px; padding-bottom:20px; }
+        .pt-inner { padding-left:12px; padding-right:12px; padding-bottom:max(20px, var(--pt-tail, 0px)); }
+        .pt-source-card { width:280px; max-width:calc(100vw - 40px); }
         .pt-stat-value { font-size:15px; }
         .pt-tabs { overflow-x:auto; }
         .pt-tab { flex:0 0 auto; }

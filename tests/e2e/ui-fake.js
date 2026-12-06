@@ -172,7 +172,12 @@
   const handlers = {
     // The panel header reads the data-source badge on every load; without it the
     // whole account read rejects and the panel stays on its loading branch.
-    'market/data-source': () => ({ state: 'free' }),
+    'market/data-source': () => ({
+      state: 'free',
+      // A live failure is injected by the badge test to prove it never reaches the
+      // banner; it stays undefined for every other scenario.
+      ...(window.__dataProblem === undefined || window.__dataProblem === null ? {} : { problem: window.__dataProblem }),
+    }),
     'account/get': () => stockAccount,
     'account/export': () => ({ path: '/tmp/paper-trading/events.jsonl', exists: true, content: '{"type":"account.opened"}\n' }),
     'account/reset': () => stockAccount,

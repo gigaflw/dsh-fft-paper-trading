@@ -185,9 +185,15 @@
     /**
      * Model for the data banner.
      *
-     * Order matters: a missing service beats any recorded failure (nothing can
-     * work), a spent quota beats the plain "no key" hint (it explains why行情
-     * stopped), and a runtime key rejection beats the configured badge.
+     * Only *configuration* reaches the banner: whether the data service is
+     * installed, whether a key is configured, and whether the stored key passed
+     * its last check. Those change when the user changes something, so the
+     * banner cannot flicker between two five-second polls.
+     *
+     * Everything driven by a live quote failure (`status.problem`) stays out of
+     * the document flow on purpose: a failure is cleared by any successful call,
+     * so a banner for it would appear and vanish between polls and shove the
+     * page up and down. Those reasons live on the header badge and its card.
      */
     function bannerModel(status) {
       if (status === null || status === undefined) return null
@@ -196,77 +202,125 @@
           id: 'no-service', tone: 'info',
           title: '行情数据服务未安装',
           detail: '现在只能用参考价交易；安装 FtShare 数据服务后自动恢复。',
-          actions: [],
-        }
-      }
-      const noKeyBanner = {
-        id: 'no-key', tone: 'info',
-        // Quotes still work on the free tier (last daily close), so the banner
-        // cannot say 行情未启用; what a key adds is the realtime feed.
-        title: '免费档：报价取日K收盘',
-        detail: `实时行情需 FtShare Key，申请后 → ${KEY_SETTINGS} 填入。`,
-        actions: [],
-      }
-      const problem = status.problem
-      if (problem !== undefined && problem !== null) {
-        switch (problem.reason) {
-          case 'quota':
-            return {
-              id: 'quota', tone: 'warn',
-              // 匿名档是「最近 24 小时 500 次」的滚动额度，不是一个自然日。
-              title: '免费额度已用尽',
-              detail: `点右上「申请 FtShare Key」，申请后到 ${KEY_SETTINGS} 填入；或等约 24 小时额度恢复。`,
-              actions: ['retry'],
-            }
-          case 'plan-denied':
-            // Without a key the realtime interface is simply not enabled; a
-            // "套餐未开通" banner would send a keyless user to the wrong fix.
-            return status.state === 'free'
-              ? noKeyBanner
-              : {
-                id: 'plan-denied', tone: 'warn',
-                title: '当前套餐未开通实时行情',
-                detail: '可用日K收盘价模拟；套餐开通后刷新即可。',
-                actions: ['retry'],
-              }
-          case 'invalid-key':
-            // The anonymous channel also answers 401 for paid interfaces, so a
-            // keyless user must see the "configure a key" hint, not "key bad".
-            return status.state === 'free'
-              ? noKeyBanner
-              : {
-                id: 'invalid-key', tone: 'error',
-                title: 'FtShare 数据源无法使用',
-                detail: `在 ${KEY_SETTINGS} 检查 API Key。`,
-                actions: ['retry'],
-              }
-          case 'network':
-            return {
-              id: 'network', tone: 'warn',
-              title: '行情服务暂时不可用',
-              detail: '网络或上游超时，稍后重试；账本不受影响。',
-              actions: ['retry'],
-            }
-          default:
-            return {
-              id: 'upstream', tone: 'warn',
-              title: '行情服务上游异常',
-              // 手填参考价只覆盖市价单（期货仅市价平仓），先说清最确定的一件事。
-              detail: '稍后重试；账本不受影响。',
-              actions: ['retry'],
-            }
         }
       }
       if (status.state === 'invalid') {
+        const reason = status.message === undefined || status.message === ''
+          ? 'Key 未通过验证'
+          : status.message
         return {
           id: 'invalid-key', tone: 'error',
           title: 'FtShare 数据源无法使用',
-          detail: `${status.message === undefined || status.message === '' ? 'Key 未通过验证' : status.message}。在 ${KEY_SETTINGS} 检查 API Key。`,
-          actions: [],
+          detail: `${reason}。在 ${KEY_SETTINGS} 检查 API Key。`,
         }
       }
-      if (status.state === 'free') return noKeyBanner
+      if (status.state === 'free') {
+        return {
+          id: 'no-key', tone: 'info',
+          // Quotes still work on the free tier (the last daily close), so the
+          // banner cannot say 行情未启用; a key is what adds the realtime feed.
+          title: '免费档：报价取日K收盘',
+          detail: `实时行情需 FtShare Key，申请后 → ${KEY_SETTINGS} 填入。`,
+        }
+      }
       return null
+    }
+
+    /**
+     * Badge tone per configuration state; `neutral` is the no-service grey.
+     *
+     * The colour answers "do I have to do anything?", not "is there data right
+     * now": orange means the feed is degraded or heals by itself, red means a
+     * credential has to be fixed. A spent allowance is orange on purpose — it
+     * rolls back over in at most a day and needs no configuration change.
+     */
+    const DATA_SOURCE_TONE = {
+      configured: 'success', free: 'warn', none: 'neutral', invalid: 'error',
+    }
+    /** Badge tone per live failure; red stays reserved for a broken credential. */
+    const DATA_PROBLEM_TONE = {
+      quota: 'warn', 'plan-denied': 'warn', network: 'warn', upstream: 'warn',
+      'invalid-key': 'error', 'no-key': 'warn',
+    }
+    /** Card title per live failure; the short badge text lives in DATA_PROBLEM_STATE. */
+    const DATA_PROBLEM_TITLE = {
+      quota: '行情额度已用尽',
+      'plan-denied': '当前套餐未开通实时行情',
+      'invalid-key': 'FtShare 数据源无法使用',
+      network: '行情服务暂时不可用',
+      upstream: '行情服务上游异常',
+      'no-key': '免费档：报价取日K收盘',
+    }
+    /** One sentence per live failure: what the reader can do about it. */
+    function dataProblemRemedy(reason, state) {
+      // The anonymous channel answers 401 for paid interfaces too, so a keyless
+      // reader must not be told their key is broken.
+      if (reason === 'invalid-key' && state === 'free') {
+        return `未配置 Key 时匿名通道不放行实时接口；申请 FtShare Key 后到 ${KEY_SETTINGS} 填入。`
+      }
+      switch (reason) {
+        case 'quota':
+          return '配置 API Key 可立即恢复；否则等约 24 小时额度滚动恢复。额度用尽期间取不到报价，挂单不参与撮合。'
+        case 'plan-denied':
+          return '可用日K收盘价模拟；配置 Key 或开通套餐后刷新即可。'
+        case 'invalid-key':
+          return `在 ${KEY_SETTINGS} 检查 API Key。`
+        case 'network':
+          return '网络或上游超时，稍后重试；账本不受影响。'
+        default:
+          return '稍后重试；账本不受影响。'
+      }
+    }
+    /**
+     * Upstream text is a log line, not panel copy: drop links (the panel names
+     * the settings section instead), collapse whitespace and cap the length so
+     * the card cannot grow without bound.
+     */
+    function maskUpstream(text) {
+      const clean = String(text ?? '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/[\s，,；;：:]+$/, '')
+        .trim()
+      return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean
+    }
+    const shortStampFormat = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: TZ, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    })
+    const shortStamp = value => {
+      const date = toDate(value)
+      return date === null ? '' : shortStampFormat.format(date)
+    }
+    /**
+     * The card behind the badge: one record, always the *current* observation.
+     * A live failure wins over the configuration reading, because the badge
+     * answers "can quotes be fetched right now".
+     */
+    function dataSourceCard(status) {
+      if (status === null || status === undefined) return null
+      const base = DATA_SOURCE_STATE[status.state] ?? DATA_SOURCE_STATE.none
+      const problem = status.problem
+      if (problem === undefined || problem === null) {
+        return {
+          id: 'steady',
+          tone: DATA_SOURCE_TONE[status.state] ?? 'neutral',
+          title: base.text,
+          meta: '',
+          raw: '',
+          remedy: base.title,
+          retry: false,
+        }
+      }
+      const stamp = shortStamp(problem.at)
+      return {
+        id: problem.reason,
+        tone: DATA_PROBLEM_TONE[problem.reason] ?? 'warn',
+        title: DATA_PROBLEM_TITLE[problem.reason] ?? '行情取数失败',
+        meta: stamp === '' ? '' : `最近一次取行情失败：${stamp}`,
+        raw: maskUpstream(problem.message),
+        remedy: dataProblemRemedy(problem.reason, status.state),
+        retry: true,
+      }
     }
 
     function readBannerDismissal() {
