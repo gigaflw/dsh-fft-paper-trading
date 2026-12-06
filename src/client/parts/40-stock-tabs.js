@@ -178,12 +178,12 @@
         )
       }
       if (order.status === 'filled') {
-        const price = fill ? fill.price : order.fillPrice
+        const dealPrice = fill ? fill.price : order.fillPrice
         const qty = fill ? fill.qty : order.filledQty
         const amount = fill ? fill.amountCents : order.amountCents
         const fees = fill ? fill.feesCents : order.feesCents
         return h('div', { className: 'pt-receipt', 'data-state': 'filled', title: order.id },
-          `成交：${side} ${symbol} ${count(qty)} ${order.unit} · 价 ${price(price, order.priceDecimals)} · 金额 ${cents(amount)} · 费用 ${cents(fees)} · 成交后现金 ${money(cash)} · 单 ${order.id}`,
+          `成交：${side} ${symbol} ${count(qty)} ${order.unit} · 价 ${price(dealPrice, order.priceDecimals)} · 金额 ${cents(amount)} · 费用 ${cents(fees)} · 成交后现金 ${money(cash)} · 单 ${order.id}`,
         )
       }
       const pendingText = order.status === 'queued'
