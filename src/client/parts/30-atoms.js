@@ -92,7 +92,7 @@
      * measured height turns that jump into a slide. The first paint is already
      * collapsed, so the full block never flashes.
      */
-    function Reveal({ children }) {
+    function Reveal({ children, className }) {
       const ref = useRef(null)
       const instant = prefersReducedMotion()
       useEffect(() => {
@@ -120,7 +120,7 @@
       }, [])
       return h('div', {
         ref,
-        className: 'pt-reveal',
+        className: className === undefined ? 'pt-reveal' : `${className} pt-reveal`,
         style: instant ? undefined : { height: 0, overflow: 'hidden' },
       }, children)
     }
