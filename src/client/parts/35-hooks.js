@@ -223,7 +223,7 @@
      * panel only manages stock accounts, and picking futures would fail every
      * request.
      */
-    function useAccountRegistry({ scope, request, tab, loadAll, loadReviewDetail, loadCompare, clearView, setBusy, setError, setNotice, onNotes }) {
+    function useAccountRegistry({ scope, request, tab, loadAll, loadReviewDetail, loadCompare, clearView, setBusy, onError, onClear, setNotice, onNotes }) {
       const [accounts, setAccounts] = useState(null)
       const [archived, setArchived] = useState([])
       const [tickMs, setTickMs] = useState(5000)
@@ -246,6 +246,7 @@
           setAccounts(visible)
           setArchived(view.accounts.filter(item => item.archived === true))
           if (typeof view.tickMs === 'number' && view.tickMs > 0) setTickMs(view.tickMs)
+          onClear('account')
           setCurrentAccountId(previous => {
             if (previous !== null && visible.some(item => item.id === previous)) return previous
             const remembered = visible.find(item => item.id === readCurrentAccount())
@@ -254,7 +255,7 @@
         } catch {
           // Keep whatever is selected; the default account still answers.
         }
-      }, [])
+      }, [onClear])
 
       const stockAccounts = useMemo(() => accounts ?? [], [accounts])
       const currentAccount = useMemo(
@@ -302,11 +303,11 @@
           }
           setAccountEditor(null)
         } catch (cause) {
-          setError(errorOf(cause))
+          onError(cause)
         } finally {
           setBusy(false)
         }
-      }, [accountEditor, currentAccountId, loadAccounts, setBusy, setError, setNotice])
+      }, [accountEditor, currentAccountId, loadAccounts, setBusy, onError, setNotice])
 
       /** Picker actions: editor modes open a form, archive/lock apply immediately. */
       const runAccountAction = useCallback(async action => {
@@ -332,11 +333,11 @@
           }
           await loadAccounts()
         } catch (cause) {
-          setError(errorOf(cause))
+          onError(cause)
         } finally {
           setBusy(false)
         }
-      }, [currentAccount, loadAccounts, onNotes, setBusy, setError, setNotice])
+      }, [currentAccount, loadAccounts, onNotes, setBusy, onError, setNotice])
 
       /** Bring one archived account back: unlock-free, selection follows it. */
       const restoreArchived = useCallback(async id => {
@@ -347,11 +348,11 @@
           setNotice(`已恢复归档「${meta.name}」`)
           setCurrentAccountId(meta.id)
         } catch (cause) {
-          setError(errorOf(cause))
+          onError(cause)
         } finally {
           setBusy(false)
         }
-      }, [loadAccounts, setBusy, setError, setNotice])
+      }, [loadAccounts, setBusy, onError, setNotice])
 
       return {
         accounts, archived, tickMs, stockAccounts, currentAccountId, setCurrentAccountId, currentAccount,
@@ -378,6 +379,8 @@
       // A complete draft gets its quote from the preview response instead.
       const [symbolQuote, setSymbolQuote] = useState(null)
       const [quoteError, setQuoteError] = useState('')
+      /** The code of the last preview failure, so the ticket can place it. */
+      const [previewErrorCode, setPreviewErrorCode] = useState('')
       const [quoteNotice, setQuoteNotice] = useState('')
       const previewSymbol = useRef('')
       const previewSeq = useRef(0)
@@ -420,6 +423,7 @@
           setPreview(null)
           setPreviewState('idle')
           setPreviewError('')
+          setPreviewErrorCode('')
           if (current.symbol.length < 6) {
             quoteSymbol.current = ''
             setSymbolQuote(null)
@@ -468,11 +472,13 @@
               // not blank the price line while the limit is still being typed.
               if (result.quote) setSymbolQuote(result.quote)
               setPreviewError('')
+              setPreviewErrorCode('')
               setPreviewState('ready')
             })
             .catch(cause => {
               if (!alive.current || seq !== previewSeq.current) return
               setPreviewError(errorOf(cause).text)
+              setPreviewErrorCode(errorOf(cause).code)
               setPreviewState('error')
             })
         }, 300)
@@ -509,10 +515,14 @@
         setSymbolQuote(null)
         setQuoteError('')
         setQuoteNotice('')
+        // A preview failure belongs to the account that saw it.
+        setPreviewError('')
+        setPreviewErrorCode('')
+        setPreviewState('idle')
       }, [])
 
       return {
-        preview, previewState, previewError, symbolQuote, quote, quoteError, quoteNotice,
+        preview, previewState, previewError, previewErrorCode, symbolQuote, quote, quoteError, quoteNotice,
         previewDraft, draft, maybeRefreshQuote, forceQuoteRefresh, invalidate, bump, clear,
       }
     }

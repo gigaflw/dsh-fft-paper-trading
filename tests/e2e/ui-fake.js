@@ -665,7 +665,7 @@
       const inputs = [...document.querySelectorAll('.pt-ticket-form input')]
       e2e.setInput(inputs[0], '600519.XSH')
       result.error = await e2e.wait(() => {
-        const error = document.querySelector('.pt-ticket-form .pt-error')
+        const error = document.querySelector('.pt-quote-error')
         return error && error.innerText.includes('代码格式应为') ? error.innerText : null
       }, 5000)
       // Completing the draft hands the quote to the preview: the old symbol's
@@ -673,7 +673,7 @@
       // quantity has to change — the ticket already carries the default lot.
       e2e.setInput(inputs[1], '200')
       result.errorAfter = await e2e.wait(() => {
-        const error = document.querySelector('.pt-ticket-form .pt-error')
+        const error = document.querySelector('.pt-quote-error')
         return error === null ? 'gone' : null
       }, 5000)
       e2e.setInput(inputs[1], '')
@@ -2238,6 +2238,55 @@
         const text = document.querySelector('.pt-receipt')?.innerText ?? null
         return text !== null && text.includes('平') ? text : null
       }, 5000)
+      return result
+    }
+    if (name === 'code-error-strip') {
+      const tradeTab = [...document.querySelectorAll('.pt-tab')].find(tab => tab.innerText === '交易')
+      if (tradeTab) e2e.click(tradeTab)
+      await new Promise(done => setTimeout(done, 400))
+      let failOnce = true
+      // 600519.XSH is incomplete, so the ticket probes the quote line before it
+      // previews; that is the call the host rejects.
+      window.__fake.on('market/quote', () => {
+        if (failOnce) {
+          failOnce = false
+          return { __error: { code: 'INVALID_SYMBOL', message: '代码格式应为 600519 或 600519.SH，收到 600519.XSH' } }
+        }
+        return { state: 'ok', quotes: [{ ...quote, last: window.__quoteLast ?? quote.last, marketTs: ts() }] }
+      })
+      const inputs = [...document.querySelectorAll('.pt-ticket-form input')]
+      const height = () => Math.round(document.querySelector('.pt-ticket-card').getBoundingClientRect().height)
+      result.beforeHeight = height()
+      // An empty quantity keeps the draft unfinished, so the ticket probes the
+      // quote line — the call that rejects a malformed code.
+      e2e.setInput(inputs[1], '')
+      e2e.setInput(inputs[0], '600519.XSH')
+      result.strip = await e2e.wait(() => {
+        const node = document.querySelector('.pt-quote-error')
+        return node && node.innerText.includes('代码格式应为') ? node.innerText : null
+      }, 5000)
+      result.banner = document.querySelector('.pt-inner .pt-error')?.innerText ?? null
+      result.errorHeight = height()
+      e2e.setInput(inputs[0], '600519.SH')
+      e2e.setInput(inputs[1], '100')
+      result.afterStrip = await e2e.wait(() => {
+        const hint = document.querySelector('.pt-quote')
+        return document.querySelector('.pt-quote-error') === null && hint !== null && hint.innerText.includes('现价') ? 'gone' : null
+      }, 5000)
+      result.afterBanner = document.querySelector('.pt-inner .pt-error')?.innerText ?? null
+      result.afterHeight = height()
+      return result
+    }
+    if (name === 'banner-dismiss') {
+      window.__fake.on('market/list', () => ({ __error: { code: 'INTERNAL', message: '行情源暂时不可用' } }))
+      const tab = e2e.byText('行情')[0]
+      if (tab) e2e.click(tab)
+      result.banner = await e2e.wait(() => document.querySelector('.pt-inner .pt-error')?.innerText ?? null, 4000)
+      const close = document.querySelector('.pt-error-close')
+      result.hasClose = close !== null
+      if (close !== null) e2e.click(close)
+      await new Promise(done => setTimeout(done, 300))
+      result.after = document.querySelector('.pt-inner .pt-error')?.innerText ?? null
       return result
     }
     throw new Error('unknown scenario: ' + name)

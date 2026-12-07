@@ -5,7 +5,7 @@
     function TradeTab({
       account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError, previewHint,
       busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onSell,
-      onPick, onSymbolInput,
+      onPick, onSymbolInput, previewErrorCode,
     }) {
       // Default to whichever book has content; the toggle keeps both one click away.
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
@@ -19,6 +19,15 @@
             ? '取行情…'
             : form.type === 'limit' ? '未取到行情，可填限价' : '未取到行情，可填参考价'
       const priced = preview !== null && preview.price > 0
+      // A code the host rejects belongs on the quote line, not in the banner:
+      // it is about the field the reader is typing in, and the next successful
+      // quote replaces it without any layout change.
+      const codeError = quoteError !== ''
+        ? quoteError
+        : (previewState === 'error' && previewErrorCode === 'INVALID_SYMBOL' ? previewError : '')
+      const paneError = previewState === 'error' && previewError !== '' && previewErrorCode !== 'INVALID_SYMBOL'
+        ? previewError
+        : ''
       return h('div', { className: 'pt-trade' },
         h('div', { className: 'pt-card pt-ticket-card' },
           h('div', { className: 'pt-ticket' },
@@ -55,7 +64,9 @@
                 // quote row moved the ticket (and everything under it) by 15px
                 // half a second after the page opened.
                 h('div', { className: 'pt-quote' },
-                  quote
+                  codeError !== ''
+                    ? h('span', { className: 'pt-quote-error', title: codeError }, codeError)
+                    : quote
                     ? [
                       h('span', { key: 'symbol' }, symbolText(quote)),
                       h('span', { key: 'price' }, `${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}`),
@@ -70,7 +81,6 @@
                 className: 'pt-input', value: form.note, maxLength: 120,
                 onChange: event => setForm(prev => ({ ...prev, note: event.target.value })),
               })),
-              quoteError !== '' ? h(Reveal, { className: 'pt-span-2' }, h('div', { className: 'pt-error' }, quoteError)) : null,
             ),
             h('div', { className: 'pt-preview-pane' },
               h('div', { className: 'pt-card-title', style: { marginBottom: 6 } }, '预览'),
@@ -97,8 +107,8 @@
               priced && preview.warnings.length > 0
                 ? h(Reveal, null, h('div', { className: 'pt-warn' }, preview.warnings.join('；')))
                 : null,
-              priced && previewState === 'error' && previewError !== ''
-                ? h(Reveal, null, h('div', { className: 'pt-warn' }, previewError))
+              paneError !== ''
+                ? h(Reveal, null, h('div', { className: 'pt-warn' }, paneError))
                 : null,
               !priced && preview !== null
                 ? h(Reveal, null, h('div', { className: 'pt-note' }, '没有可用行情，请填写参考价或改用限价单'))

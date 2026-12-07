@@ -612,6 +612,12 @@ try {
   assert('empty K-line slot falls back to the built-in chart', slotFallback.chart === true && slotFallback.panelAlive === true, JSON.stringify(slotFallback))
   assert('empty K-line slot explains and offers a retry', typeof slotFallback.hint === 'string' && slotFallback.hint.includes('K 线视图未加载') && slotFallback.retryButton === true, JSON.stringify(slotFallback))
 
+  const codeErrorStrip = await scenario('code-error-strip')
+  assert('a code error sits on the quote line, not in the banner', typeof codeErrorStrip.strip === 'string' && codeErrorStrip.strip.includes('代码格式应为') && codeErrorStrip.banner === null, JSON.stringify(codeErrorStrip))
+  assert('correcting the code clears it without moving the card', codeErrorStrip.afterStrip === 'gone' && codeErrorStrip.afterBanner === null && codeErrorStrip.beforeHeight === codeErrorStrip.errorHeight && codeErrorStrip.errorHeight === codeErrorStrip.afterHeight, JSON.stringify(codeErrorStrip))
+  const bannerDismiss = await scenario('banner-dismiss')
+  assert('the error banner offers a close button that clears it', bannerDismiss.hasClose === true && typeof bannerDismiss.banner === 'string' && bannerDismiss.banner.includes('行情源') && bannerDismiss.after === null, JSON.stringify(bannerDismiss))
+
   const layout = await evaluate('({ inner: window.innerWidth, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth })')
   assert('the page has no horizontal overflow', layout.doc <= layout.inner + 1, JSON.stringify(layout))
   const exceptions = consoleLines.filter(line => line.startsWith('EXCEPTION'))

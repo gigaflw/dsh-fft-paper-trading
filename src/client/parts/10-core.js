@@ -570,6 +570,9 @@
     const errorOf = cause => ({
       text: cause && cause.message ? cause.message : '操作失败',
       detail: cause && cause.detail ? cause.detail : '',
+      // The ticket routes INVALID_SYMBOL to its own line; the banner only
+      // needs text, but the code lets every caller place the failure.
+      code: cause && cause.code ? cause.code : '',
     })
 
     /**

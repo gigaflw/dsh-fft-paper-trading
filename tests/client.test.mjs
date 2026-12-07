@@ -456,3 +456,17 @@ test('browser bundle: a book row loads its instrument', () => {
   assert.match(source, /const pickSymbol = useCallback/)
   assert.match(source, /onSymbolInput/)
 })
+
+test('browser bundle: every banner error names its owner', () => {
+  // The banner holds one failure; the source decides which success clears it.
+  assert.match(source, /const reportError = useCallback\(\(source, cause\) => \{ setError\(\{ \.\.\.errorOf\(cause\), source \}\) \}/)
+  assert.match(source, /const clearError = useCallback\(source => \{/)
+  assert.match(source, /current\.source === source \? null : current/)
+  // The K-line failure is the pane's own problem, not a panel banner.
+  assert.ok(!/setBarError\('K 线数据暂不可用'\)\s*setError\(errorOf\(cause\)\)/.test(source), 'the K-line failure must not raise the banner')
+  // A rejected code is shown on the quote line and can be dismissed from the banner.
+  assert.match(source, /pt-quote-error/)
+  assert.match(source, /previewErrorCode === 'INVALID_SYMBOL'/)
+  assert.match(source, /className: 'pt-error-close'/)
+  assert.match(source, /pt-notice/)
+})

@@ -52,6 +52,11 @@
       const [compareData, setCompareData] = useState(null)
       const [compareError, setCompareError] = useState('')
       const [error, setError] = useState(null)
+      /** The banner holds one failure; its source decides which success clears it. */
+      const reportError = useCallback((source, cause) => { setError({ ...errorOf(cause), source }) }, [])
+      const clearError = useCallback(source => {
+        setError(current => (current !== null && current.source === source ? null : current))
+      }, [])
       const [notice, setNotice] = useState('')
       const [busy, setBusy] = useState(false)
       const [layout, applyLayout] = useRailLayout('stock')
@@ -110,7 +115,7 @@
 
       const ticket = useTicketPreview(request, form)
       const {
-        preview, previewState, previewError, symbolQuote, quote, quoteError, quoteNotice,
+        preview, previewState, previewError, previewErrorCode, symbolQuote, quote, quoteError, quoteNotice,
         previewDraft, draft, maybeRefreshQuote, forceQuoteRefresh, invalidate: invalidateTicket, bump: bumpTicket,
       } = ticket
 
@@ -159,14 +164,14 @@
             setReview(nextReview)
             setSession(nextSession)
             setDataSource(nextDataSource)
-            if (!quiet) setError(null)
+            clearError('refresh')
           }
           return { account: nextAccount, orders: nextOrders, trades: nextTrades }
         } catch (cause) {
-          if (alive.current && seq === loadAllSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === loadAllSeq.current) reportError('refresh', cause)
           return null
         }
-      }, [])
+      }, [clearError])
 
       const loadReviewDetail = useCallback(async () => {
         const seq = ++detailSeq.current
@@ -180,10 +185,11 @@
           setDaily(nextDaily)
           setCashFlow(nextCash)
           setTrips(nextTrips)
+          clearError('review')
         } catch (cause) {
-          if (alive.current && seq === detailSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === detailSeq.current) reportError('review', cause)
         }
-      }, [])
+      }, [clearError])
 
       const loadCompare = useCallback(async () => {
         try {
@@ -225,7 +231,8 @@
         loadCompare,
         clearView: clearAccountView,
         setBusy,
-        setError,
+        onError: cause => reportError('account', cause),
+        onClear: source => clearError(source),
         setNotice,
         onNotes: () => setTab('notes'),
       })
@@ -307,7 +314,6 @@
           if (!alive.current || seq !== barsSeq.current) return
           setBars([])
           setBarError('K 线数据暂不可用')
-          setError(errorOf(cause))
         }
       }, [form.symbol, barInterval])
 
@@ -317,21 +323,27 @@
         const seq = ++searchSeq.current
         try {
           const hits = await request('market/search', { query: searchQuery.trim(), limit: 12 })
-          if (alive.current && seq === searchSeq.current) setSearchHits(hits)
+          if (alive.current && seq === searchSeq.current) {
+            setSearchHits(hits)
+            clearError('search')
+          }
         } catch (cause) {
-          if (alive.current && seq === searchSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === searchSeq.current) reportError('search', cause)
         }
-      }, [searchQuery])
+      }, [searchQuery, clearError])
 
       const loadMarket = useCallback(async (page = 1) => {
         const seq = ++marketSeq.current
         try {
           const next = await request('market/list', { board: marketBoard, page, pageSize: 50 })
-          if (alive.current && seq === marketSeq.current) setMarketList(next)
+          if (alive.current && seq === marketSeq.current) {
+            setMarketList(next)
+            clearError('market')
+          }
         } catch (cause) {
-          if (alive.current && seq === marketSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === marketSeq.current) reportError('market', cause)
         }
-      }, [marketBoard])
+      }, [marketBoard, clearError])
 
       /**
        * Only a real K-line selection may rewrite the ticket. dsh_kline calls
@@ -382,9 +394,10 @@
           if (!alive.current || seq !== shortlistSeq.current) return
           shortlistRef.current = result.symbols ?? next
           setShortlist(result.symbols ?? next)
+          clearError('shortlist')
         } catch (cause) {
           if (!alive.current) return
-          setError(errorOf(cause))
+          reportError('shortlist', cause)
           // The server is the source of truth after a failed write.
           try {
             const fresh = await request('shortlist/get')
@@ -441,14 +454,15 @@
           // resync instead of claiming the cancel failed.
           if (cause && (cause.code === 'ORDER_NOT_PENDING' || cause.code === 'ORDER_NOT_FOUND')) {
             setNotice('订单已结束，列表已刷新')
+            clearError('order')
             await loadAll(true)
           } else {
-            setError(errorOf(cause))
+            reportError('order', cause)
           }
         } finally {
           setBusy(false)
         }
-      }, [loadAll])
+      }, [loadAll, clearError])
 
       const copyLedgerPath = useCallback(async () => {
         const path = account !== null ? account.ledgerPath : undefined
@@ -478,11 +492,12 @@
           if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(result.path).catch(() => {})
           }
+          clearError('export')
           setNotice(`已导出账本：${result.path}`)
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('export', cause)
         }
-      }, [])
+      }, [clearError])
 
       const reset = useCallback(async () => {
         const cents = cashAmountCents(resetCash)
@@ -498,13 +513,14 @@
           setResetNonce(value => value + 1)
           setResetOpen(false)
           setResetCash('')
+          clearError('reset')
           setNotice(`账户已重置，初始资金 ${money(cents / 100)}`)
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('reset', cause)
         } finally {
           setBusy(false)
         }
-      }, [resetCash, loadAll, loadReviewDetail])
+      }, [resetCash, loadAll, loadReviewDetail, clearError])
 
       /** 注资/提款：写一条账本事件，现金与总资产随之更新，盈亏剔除净入金。 */
       const moveCash = useCallback(async () => {
@@ -520,14 +536,14 @@
           bumpTicket()
           setCashAmount('')
           setCashOpen(false)
-          setError(null)
+          clearError('cash')
           setNotice(depositing ? `已注资 ${money(amount)}` : `已提款 ${money(amount)}`)
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('cash', cause)
         } finally {
           setBusy(false)
         }
-      }, [cashAmount, cashSide, loadAll, loadReviewDetail])
+      }, [cashAmount, cashSide, loadAll, loadReviewDetail, clearError])
 
       /** Header refresh: account/orders/trades/review plus one fresh preview. */
       const refreshAll = useCallback(async () => {
@@ -711,8 +727,14 @@
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '累计盈亏'), h('div', { className: `pt-stat-value ${tone(account.pnl)}` }, signed(account.pnl))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '今日盈亏'), h('div', { className: `pt-stat-value ${tone(account.todayPnl)}` }, signed(account.todayPnl))),
           ),
-          error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined }, error.text)) : null,
-          notice ? h(Reveal, null, h('div', { className: 'pt-note' }, notice)) : null,
+          error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined },
+            h('span', { className: 'pt-error-text' }, error.text),
+            h('button', {
+              className: 'pt-error-close', 'aria-label': '关闭这条提示',
+              onClick: () => setError(null),
+            }, '×'),
+          )) : null,
+          notice ? h(Reveal, { className: 'pt-notice' }, h('div', { className: 'pt-note' }, notice)) : null,
           h('div', {
             className: 'pt-workspace',
             'data-rail-width': layout.rail === null ? undefined : String(layout.rail),
@@ -723,7 +745,15 @@
             h('div', { className: 'pt-main' },
               h('div', { className: 'pt-tabs' },
                 [['trade', '交易'], ['basket', '批量'], ['market', '行情'], ['positions', `持仓 ${positions.length}`], ['orders', `订单 ${pending.length}`], ['review', '复盘'], ['compare', '对比'], ['notes', '笔记']].map(([key, label]) =>
-                  h('button', { key, className: 'pt-tab', 'data-active': tab === key, onClick: () => setTab(key) }, label),
+                  h('button', {
+                    key, className: 'pt-tab', 'data-active': tab === key,
+                    // An error belongs to the area it came from; leaving settles it.
+                    onClick: () => {
+                      setTab(key)
+                      if (key !== 'review') clearError('review')
+                      if (key !== 'market') { clearError('search'); clearError('market') }
+                    },
+                  }, label),
                 ),
               ),
               h('div', { className: 'pt-tab-body' },
@@ -736,6 +766,7 @@
                   submitHard,
                   receipt,
                   positions, pending,
+                  previewErrorCode,
                   onCancel: cancel,
                   onSell: sellPosition,
                   onPick: pickSymbol,

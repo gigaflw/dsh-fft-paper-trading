@@ -19,6 +19,11 @@
       const loadAllSeq = useRef(0)
       const [tab, setTab] = useState('trade')
       const [error, setError] = useState(null)
+      /** The banner holds one failure; its source decides which success clears it. */
+      const reportError = useCallback((source, cause) => { setError({ ...errorOf(cause), source }) }, [])
+      const clearError = useCallback(source => {
+        setError(current => (current !== null && current.source === source ? null : current))
+      }, [])
       const [notice, setNotice] = useState('')
       const [busy, setBusy] = useState(false)
       // Inline cash panel (注资/提款), hidden until the header button is pressed.
@@ -76,14 +81,14 @@
             setOrders(nextOrders)
             setDataSource(nextDataSource)
             dataSourceRef.current = nextDataSource
-            if (!quiet) setError(null)
+            clearError('refresh')
           }
           return { account: nextAccount }
         } catch (cause) {
-          if (alive.current && seq === loadAllSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === loadAllSeq.current) reportError('refresh', cause)
           return null
         }
-      }, [])
+      }, [clearError])
 
       useEffect(() => { loadAll() }, [loadAll])
 
@@ -97,11 +102,12 @@
           if (alive.current && seq === reviewSeq.current && key === periodRef.current) {
             setReview(next)
             setCashFlow(nextCash)
+            clearError('review')
           }
         } catch (cause) {
-          if (alive.current && seq === reviewSeq.current && key === periodRef.current) setError(errorOf(cause))
+          if (alive.current && seq === reviewSeq.current && key === periodRef.current) reportError('review', cause)
         }
-      }, [])
+      }, [clearError])
 
       useEffect(() => {
         if (tab === 'review') void loadReview()
@@ -179,12 +185,13 @@
           if (!alive.current || seq !== contractSeq.current) return
           setContracts(result.contracts ?? [])
           setContractNotice(result.notice ?? '')
+          clearError('search')
         } catch (cause) {
-          if (alive.current && seq === contractSeq.current) setError(errorOf(cause))
+          if (alive.current && seq === contractSeq.current) reportError('search', cause)
         } finally {
           if (alive.current && seq === contractSeq.current) setSearching(false)
         }
-      }, [searchQuery])
+      }, [searchQuery, clearError])
 
       const selectContract = useCallback(next => {
         setContract(next)
@@ -339,18 +346,20 @@
         setBusy(true)
         try {
           await rpc('futures/cancel', { orderId })
+          clearError('order')
           await loadAll(true)
         } catch (cause) {
           if (cause && (cause.code === 'ORDER_NOT_PENDING' || cause.code === 'ORDER_NOT_FOUND')) {
             setNotice('订单已结束，列表已刷新')
+            clearError('order')
             await loadAll(true)
           } else {
-            setError(errorOf(cause))
+            reportError('order', cause)
           }
         } finally {
           setBusy(false)
         }
-      }, [loadAll])
+      }, [loadAll, clearError])
 
       const copyLedgerPath = useCallback(async () => {
         const path = account !== null ? account.ledgerPath : undefined
@@ -377,11 +386,12 @@
             link.click()
             URL.revokeObjectURL(url)
           }
+          clearError('export')
           setNotice(`已导出期货账本：${result.path}`)
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('export', cause)
         }
-      }, [])
+      }, [clearError])
 
       const refreshAll = useCallback(async () => {
         setBusy(true)
@@ -405,13 +415,14 @@
           await loadAll(true)
           if (tab === 'review') await loadReview()
           setPreviewNonce(value => value + 1)
+          clearError('reset')
           setNotice('期货账户已重置')
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('reset', cause)
         } finally {
           setBusy(false)
         }
-      }, [loadAll, loadReview, tab])
+      }, [loadAll, loadReview, tab, clearError])
 
       /** 注资/提款只动可用资金；保证金已被持仓占用，提款上限就是可用资金。 */
       const moveCash = useCallback(async () => {
@@ -427,14 +438,14 @@
           setPreviewNonce(value => value + 1)
           setCashAmount('')
           setCashOpen(false)
-          setError(null)
+          clearError('cash')
           setNotice(depositing ? `已注资 ${money(amount)}` : `已提款 ${money(amount)}`)
         } catch (cause) {
-          setError(errorOf(cause))
+          reportError('cash', cause)
         } finally {
           setBusy(false)
         }
-      }, [cashAmount, cashSide, loadAll, loadReview, tab])
+      }, [cashAmount, cashSide, loadAll, loadReview, tab, clearError])
 
       if (account === null) {
         return h('div', { className: 'pt-inner' },
@@ -457,7 +468,11 @@
       const tabBar = h('div', { className: 'pt-tabs' }, FUTURES_TABS.map(key => {
         const badge = key === 'positions' ? ` ${positions.length}` : key === 'orders' ? ` ${pending.length}` : ''
         return h('button', {
-          key, className: 'pt-tab', 'data-active': tab === key, onClick: () => setTab(key),
+          key, className: 'pt-tab', 'data-active': tab === key,
+          onClick: () => {
+            setTab(key)
+            if (key !== 'review') clearError('review')
+          },
         }, `${FUTURES_TAB_LABEL[key]}${badge}`)
       }))
       const tabBody = tab === 'trade'
@@ -540,8 +555,14 @@
           statCell('保证金占用', money(account.margin)),
           statCell('风险度', pct(account.riskRatio), riskWarn ? 'pt-risk-high' : ''),
         ),
-        error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined }, error.text)) : null,
-        notice ? h(Reveal, null, h('div', { className: 'pt-note' }, notice)) : null,
+        error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined },
+          h('span', { className: 'pt-error-text' }, error.text),
+          h('button', {
+            className: 'pt-error-close', 'aria-label': '关闭这条提示',
+            onClick: () => setError(null),
+          }, '×'),
+        )) : null,
+        notice ? h(Reveal, { className: 'pt-notice' }, h('div', { className: 'pt-note' }, notice)) : null,
         tab === 'trade'
           ? h('div', {
             className: 'pt-workspace pt-workspace-futures',

@@ -112,9 +112,11 @@
         padding:8px 10px; border-radius:var(--dsw-radius-sm, 8px);
         border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.14));
         border-left:3px solid var(--dsw-alias-label-tertiary, #8b93a1);
-        background:var(--dsw-alias-bg-layer-2, #f7f8fa); }
-      .pt-data-banner[data-tone="warn"] { border-left-color:var(--dsw-alias-state-warn-primary, #8a6410); }
-      .pt-data-banner[data-tone="error"] { border-left-color:var(--dsw-alias-state-error-primary, #a33b2a); }
+        background:var(--dsw-alias-bg-layer-2, #f7f8fa); backdrop-filter:blur(10px); }
+      .pt-data-banner[data-tone="warn"] { border-left-color:var(--dsw-alias-state-warn-primary, #8a6410);
+        background:color-mix(in srgb, var(--dsw-alias-state-warn-primary, #8a6410) 8%, var(--dsw-alias-bg-layer-2, #f7f8fa)); }
+      .pt-data-banner[data-tone="error"] { border-left-color:var(--dsw-alias-state-error-primary, #a33b2a);
+        background:color-mix(in srgb, var(--dsw-alias-state-error-primary, #a33b2a) 8%, var(--dsw-alias-bg-layer-2, #f7f8fa)); }
       .pt-data-banner-title { font-size:12px; font-weight:500; }
       .pt-data-banner-actions { display:flex; gap:6px; flex:0 0 auto; }
       .pt-stats { display:flex; border:0.5px solid var(--dsw-alias-border-l4, rgba(45,49,66,.12));
@@ -296,9 +298,23 @@
       .pt-table td { padding:6px 7px; border-bottom:0.5px solid var(--dsw-alias-border-l4, rgba(45,49,66,.08));
         font-variant-numeric:tabular-nums; white-space:nowrap; height:30px; }
       .pt-empty { color:var(--dsw-alias-label-secondary, #49525f); padding:12px 4px; }
-      .pt-error { color:var(--dsw-alias-state-error-primary, #a33b2a);
-        background:color-mix(in srgb, var(--dsw-alias-state-error-primary, #a33b2a) 10%, transparent);
+      /* The panel can be translucent (a custom wallpaper shows through), so a
+         10% tint alone left the text on the wallpaper. Give the banner its own
+         surface and blur what is behind it. */
+      .pt-error { display:flex; gap:10px; align-items:flex-start; justify-content:space-between;
+        color:var(--dsw-alias-state-error-primary, #a33b2a);
+        background:color-mix(in srgb, var(--dsw-alias-state-error-primary, #a33b2a) 12%, var(--dsw-alias-bg-layer-2, #f7f8fa));
+        backdrop-filter:blur(10px);
         border-radius:var(--dsw-radius-xs, 4px); padding:7px 9px; }
+      .pt-error-text { flex:1 1 auto; min-width:0; }
+      .pt-error-close { flex:0 0 auto; border:0; background:none; padding:0 2px; cursor:pointer;
+        color:inherit; font:inherit; font-size:14px; line-height:1.2; opacity:.7; }
+      .pt-error-close:hover, .pt-error-close:focus-visible { opacity:1; }
+      /* A notice floats over the same wallpaper; it gets the same surface. */
+      .pt-notice { padding:6px 9px; border-radius:var(--dsw-radius-xs, 4px);
+        background:var(--dsw-alias-bg-layer-2, #f7f8fa); backdrop-filter:blur(10px); }
+      .pt-quote-error { flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+        color:var(--dsw-alias-state-error-primary, #a33b2a); }
       .pt-note { color:var(--dsw-alias-label-secondary, #49525f); font-size:12px; }
       .pt-blocked { color:var(--dsw-alias-state-error-primary, #a33b2a);
         border:0.5px solid var(--dsw-alias-state-error-primary, #a33b2a);
