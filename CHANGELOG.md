@@ -4,6 +4,22 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.10.0] - 2026-12-07
+
+场内基金与收益：模拟盘可以买卖场内基金，分红计入现金，空闲资金按年利率计息，账本升级到 v5。
+
+### Added
+
+- 模拟盘可以买卖场内基金（ETF / LOF / 封闭式 / REITs）。
+- 持有分红时自动记入现金，复盘可看分红合计。
+- 现金可配置年利率，日终自动计息，复盘可见。
+- 仓库首页 README 默认显示中文；介绍强调内置免费数据源，README 增加微信群二维码。
+
+### Fixed
+
+- 修复换 Key 后行情仍然显示不可用的问题。
+- 修正分红享益份额与利息计息基数。
+
 ## [0.9.0] - 2026-11-27
 
 模拟交易面板换上 FtShare 品牌入口：数据源状态移到页头与入口同排，未配置 Key 时入口直接引导申请。
@@ -368,4 +384,5 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.3.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gigaflw/dsh-fft-paper-trading/releases/tag/v0.1.0
+[0.10.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.8.1...v0.9.0
