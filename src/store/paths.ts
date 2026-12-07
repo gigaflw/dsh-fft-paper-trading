@@ -29,6 +29,11 @@ export function backupsDir(home: string, accountId: string): string {
   return join(accountDir(home, accountId), 'backups')
 }
 
+/** Instrument names shared by every account; keyed by symbol, never by account. */
+export function instrumentsPath(home: string): string {
+  return join(paperRoot(home), 'instruments.json')
+}
+
 /** One account's free-form notes; lives beside the ledger, not in the registry. */
 export function notePath(home: string, accountId: string): string {
   return join(accountDir(home, accountId), 'note.md')

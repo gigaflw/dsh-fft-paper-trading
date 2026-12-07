@@ -172,6 +172,9 @@
   const handlers = {
     // The panel header reads the data-source badge on every load; without it the
     // whole account read rejects and the panel stays on its loading branch.
+    // Manual name backfill: the fake account already names its positions, so the
+    // panel never shows the button; an explicit call still answers cleanly.
+    'market/names/fill': () => ({ asked: 0, filled: 0, missing: 0 }),
     'market/data-source': () => ({
       state: 'free',
       // A live failure is injected by the badge test to prove it never reaches the

@@ -6,6 +6,7 @@
       account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError, previewHint,
       busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onSell,
       onPick, onSymbolInput, previewErrorCode,
+      onFillNames, fillingNames,
     }) {
       // Default to whichever book has content; the toggle keeps both one click away.
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
@@ -103,6 +104,11 @@
                 ),
                 h('div', null, h('span', null, '最多可买'),
                   h('span', null, priced ? `${count(preview.maxBuyQty)} ${preview.unit}` : '—')),
+                priced && preview.priceLimit !== undefined
+                  ? h('div', null,
+                    h('span', null, '涨跌停'),
+                    h('span', null, `${price(preview.priceLimit.lower, preview.priceDecimals)} – ${price(preview.priceLimit.upper, preview.priceDecimals)}（±${Math.round(preview.priceLimit.ratio * 100)}%）`))
+                  : null,
               ),
               priced && preview.warnings.length > 0
                 ? h(Reveal, null, h('div', { className: 'pt-warn' }, preview.warnings.join('；')))
@@ -135,21 +141,33 @@
             receipt ? h(ReceiptLine, { receipt }) : null,
           ),
         ),
-        h(TradeBook, { positions, pending, book, setBook, busy, onCancel, onSell, onPick }),
+        h(TradeBook, { positions, pending, book, setBook, busy, onCancel, onSell, onPick, onFillNames, fillingNames }),
       )
     }
 
     /** Compact holdings/orders book, pinned under the ticket so the left column
         always reaches the K-line's bottom edge. */
-    function TradeBook({ positions, pending, book, setBook, busy, onCancel, onSell, onPick }) {
+    function TradeBook({ positions, pending, book, setBook, busy, onCancel, onSell, onPick, onFillNames, fillingNames }) {
       const showPositions = book === 'positions'
+      // Only offer the action when there is something to fill: a dead button is
+      // worse than no button.
+      const needsNames = positions.some(position => position.name === undefined)
+        || pending.some(order => order.name === undefined)
       return h('div', { className: 'pt-card pt-trade-book' },
         h('div', { className: 'pt-book-head' },
           h('div', { className: 'pt-seg' },
             h('button', { 'data-active': showPositions, onClick: () => setBook('positions') }, `持仓 ${positions.length}`),
             h('button', { 'data-active': !showPositions, onClick: () => setBook('orders') }, `挂单 ${pending.length}`),
           ),
-          h('div', { className: 'pt-note' }, showPositions ? '成交后自动更新' : '未成交委托，可随时撤单'),
+          h('div', { className: 'pt-row' },
+            needsNames
+              ? h('button', {
+                className: 'pt-btn', disabled: fillingNames === true,
+                onClick: () => { void onFillNames() },
+              }, fillingNames ? '补全中…' : '补全名称')
+              : null,
+            h('div', { className: 'pt-note' }, showPositions ? '成交后自动更新' : '未成交委托，可随时撤单'),
+          ),
         ),
         h('div', { className: 'pt-book-scroll' },
           showPositions

@@ -193,6 +193,10 @@ export function createPaperRpcHandler(source: PaperService | PaperRpcResolver, o
         }
         case 'market/status':
           return ok(await service.marketStatus())
+        case 'market/names/fill': {
+          const input = record(payload ?? {})
+          return ok(await service.fillInstrumentNames(typeof input.limit === 'number' ? input.limit : undefined))
+        }
         case 'market/search': {
           const input = record(payload)
           return ok(await service.search(text(input.query, 'query'), typeof input.limit === 'number' ? input.limit : 10))

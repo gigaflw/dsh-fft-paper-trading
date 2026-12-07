@@ -37,6 +37,7 @@ import { PaperError } from './service/errors.js'
 import { FuturesService } from './service/futures-service.js'
 import { createFuturesRpcHandler } from './service/futures-rpc.js'
 import { PaperService } from './service/paper-service.js'
+import { InstrumentDirectory } from './service/instrument-directory.js'
 import { createPaperRoute, type HostConnectionLike } from './service/route.js'
 import { createPaperRpcHandler, type PaperRpcHandler, type PaperRpcResolver } from './service/rpc.js'
 import { PaperScheduler } from './service/scheduler.js'
@@ -45,7 +46,7 @@ import { AccountNotes } from './store/notes.js'
 import { AccountRegistry, DEFAULT_TICK_MS } from './store/accounts.js'
 import { AccountRepo } from './store/repo.js'
 import { FuturesRepo } from './store/futures-repo.js'
-import { resolveDshHome } from './store/paths.js'
+import { instrumentsPath, resolveDshHome } from './store/paths.js'
 import { ShortlistStore } from './store/shortlist.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS, type AccountMeta, type DataSourceStatus } from './contract.js'
 import { UnavailableFuturesMarketData } from './data/unavailable-futures-market-data.js'
@@ -98,6 +99,18 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const logger = ctx.logger('ft-paper-trading')
   const home = resolveDshHome()
   const shortlist = new ShortlistStore(home)
+  /**
+   * Names are shared by every account and survive a restart. The lookup reads
+   * the live market port so installing the data service at runtime works
+   * without rebuilding the directory.
+   */
+  const instruments = new InstrumentDirectory({
+    file: instrumentsPath(home),
+    lookup: symbols => market.lookupNames === undefined
+      ? Promise.resolve({ state: 'failed' as const, names: {} })
+      : market.lookupNames(symbols),
+    logger,
+  })
   const registry = new AccountRegistry({
     home,
     logger,
@@ -171,6 +184,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
       settings: accountSettings,
       accountId: meta.id,
       logger,
+      directory: instruments,
       ...(options.now === undefined ? {} : { now: options.now }),
       // Read the registry, not this meta: `accounts/lock` mutates the live
       // entry, and the service map is shared with the scheduler's copies.

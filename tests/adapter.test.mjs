@@ -314,3 +314,32 @@ test('ftshare adapter: a fund quote falls back to the ETF bar interface', async 
   assert.ok(calls.some(call => call.tool === 'ft_v1_etf_candlesticks'))
   assert.ok(!calls.some(call => call.tool === 'ft_v1_stock_candlesticks'), 'the stock K-line interface rejects funds')
 })
+
+test('adapter: lookupNames asks search for stocks and fund info for funds', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [
+        { tool: 'ft_v4_stock_realtime_day_kline', title: '股票实时日K线' },
+        { tool: 'ft_v1_stock_candlesticks', title: '股票K线' },
+        { tool: 'ft_v1_search', title: '搜索' },
+      ]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      if (tool === 'ft_v1_search') {
+        return { ok: true, state: 'available', rows: [{ symbol: '600519.SH', name: '贵州茅台' }] }
+      }
+      if (tool === 'ft_v1_fund_fund_basicinfo') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '510300', fund_name: '沪深300ETF' }] }
+      }
+      return { ok: true, state: 'available', rows: [] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.lookupNames(['600519.SH', '510300.SH'])
+  assert.equal(result.names['600519.SH'], '贵州茅台')
+  assert.equal(result.names['510300.SH'], '沪深300ETF')
+  assert.ok(calls.some(item => item.tool === 'ft_v1_search' && item.args.query === '600519.SH'))
+  assert.ok(calls.some(item => item.tool === 'ft_v1_fund_fund_basicinfo' && item.args.fund_code === '510300'))
+})

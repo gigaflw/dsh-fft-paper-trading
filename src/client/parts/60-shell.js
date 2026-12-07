@@ -58,6 +58,7 @@
         setError(current => (current !== null && current.source === source ? null : current))
       }, [])
       const [notice, setNotice] = useState('')
+      const [fillingNames, setFillingNames] = useState(false)
       const [busy, setBusy] = useState(false)
       const [layout, applyLayout] = useRailLayout('stock')
       const [resetNonce, setResetNonce] = useState(0)
@@ -546,6 +547,22 @@
       }, [cashAmount, cashSide, loadAll, loadReviewDetail, clearError])
 
       /** Header refresh: account/orders/trades/review plus one fresh preview. */
+      /** Manual "fill in the names" action; bounded server-side to one batch. */
+      const fillNames = useCallback(async () => {
+        if (fillingNames) return
+        setFillingNames(true)
+        try {
+          const result = await request('market/names/fill', { limit: 100 })
+          if (result.asked === 0) setNotice('名称已是最新')
+          else setNotice(`已补全 ${result.filled} 只${result.missing > 0 ? `，${result.missing} 只未取到` : ''}`)
+          await loadAll(true, periodRef.current)
+        } catch (cause) {
+          setError(errorOf(cause))
+        } finally {
+          setFillingNames(false)
+        }
+      }, [fillingNames, loadAll])
+
       const refreshAll = useCallback(async () => {
         setBusy(true)
         try {
@@ -774,6 +791,8 @@
                     markSymbolTouched()
                     setForm(prev => ({ ...prev, symbol: symbolInput(value) }))
                   },
+                  onFillNames: fillNames,
+                  fillingNames,
                 }) : null,
                 tab === 'basket' ? h(BasketTab, { account, onDone: refreshAll, resetNonce }) : null,
                 tab === 'market' ? h(MarketTab, {

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readdir, rm } from 'node:fs/promises'
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PaperService } from '../lib/service/paper-service.js'
+import { InstrumentDirectory } from '../lib/service/instrument-directory.js'
 import { AccountRepo } from '../lib/store/repo.js'
 import { EventStore } from '../lib/store/event-store.js'
 import { backupsDir, eventsPath } from '../lib/store/paths.js'
@@ -846,6 +847,50 @@ test('service: a locked account stops new orders but keeps matching resting ones
     assert.equal(tick.filled.length, 1)
     assert.equal(tick.filled[0].id, resting.id)
     assert.equal((await service.cancel(keep.id)).status, 'canceled')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('service: a directory name reaches the order, the fill and the position', async () => {
+  const home = makeHome('service-name-source')
+  const data = makeData()
+  const directory = new InstrumentDirectory({ file: join(home, 'paper-trading', 'instruments.json') })
+  const repo = new AccountRepo({ home, accountId: 'default' })
+  const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), now: () => DAY1, directory })
+  try {
+    await directory.merge({ '600519.SH': '贵州茅台' }, 'search')
+    data.prices.set('600519.SH', { symbol: '600519.SH', last: 10, marketTs: DAY1_ISO, fetchedAt: DAY1_ISO })
+    const buy = await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 100 })
+    assert.equal(buy.status, 'filled')
+    assert.equal(buy.name, '贵州茅台')
+    assert.equal((await service.account()).positions[0].name, '贵州茅台')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('service: a manual fill resolves a nameless position without touching the ledger', async () => {
+  const home = makeHome('service-name-fill')
+  const data = makeData()
+  const directory = new InstrumentDirectory({
+    file: join(home, 'paper-trading', 'instruments.json'),
+    lookup: async () => ({ state: 'ok', names: { '600519.SH': '贵州茅台' } }),
+  })
+  const repo = new AccountRepo({ home, accountId: 'default' })
+  const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), now: () => DAY1, directory })
+  try {
+    data.prices.set('600519.SH', { symbol: '600519.SH', last: 10, marketTs: DAY1_ISO, fetchedAt: DAY1_ISO })
+    assert.equal((await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 100 })).status, 'filled')
+    assert.equal((await service.account()).positions[0].name, undefined)
+
+    const filled = await service.fillInstrumentNames(100)
+    assert.deepEqual(filled, { asked: 1, filled: 1, missing: 0 })
+    assert.equal((await service.account()).positions[0].name, '贵州茅台')
+
+    // The ledger keeps what it recorded: the name is display-only metadata.
+    const ledger = await readFile(eventsPath(home, 'default'), 'utf8')
+    assert.ok(!ledger.includes('贵州茅台'), 'the directory must not rewrite the ledger')
   } finally {
     await rm(home, { recursive: true, force: true })
   }

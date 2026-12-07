@@ -358,6 +358,17 @@ test('browser bundle: header badge carries the four data-source states', () => {
   assert.equal(source.match(/(?:rpc|request)\('market\/data-source'\)/g).length, 2)
 })
 
+test('browser bundle: a manual name fill is offered only when a name is missing', () => {
+  assert.match(source, /'market\/names\/fill'/)
+  assert.ok(source.includes("'补全名称'"), 'the book header offers the bulk action')
+  assert.match(source, /fillingNames \? '补全中…' : '补全名称'/)
+  // A dead button is worse than none: it only mounts when a name is unknown.
+  assert.match(source, /const needsNames = positions\.some\(position => position\.name === undefined\)/)
+  // The band is shown with its ratio so a blocked limit order explains itself.
+  assert.ok(source.includes("'涨跌停'"))
+  assert.match(source, /±\$\{Math\.round\(preview\.priceLimit\.ratio \* 100\)\}%/)
+})
+
 test('browser bundle: the header carries the FTShare brand entry', () => {
   assert.ok(source.includes("const BRAND_LANDING_URL = 'https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
   assert.ok(source.includes("const BRAND_IDLE_COPY = '即刻体验 FtShare'"))

@@ -38,6 +38,7 @@ import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
 import { checkOrder, estimatePrice } from '../core/risk.js'
 import { toAccountView, toFillView, toOrderView, toReview, previewOrder } from '../core/views.js'
+import { INSTRUMENT_FILL_LIMIT, type FillNamesResult, type InstrumentDirectory } from './instrument-directory.js'
 import type { AccountState, LedgerEvent, Order } from '../core/types.js'
 import type { BarsResult, MarketDataPort, QuoteResult } from '../data/market-data-port.js'
 import type { TradingCalendarPort } from '../data/trading-calendar-port.js'
@@ -65,6 +66,8 @@ export interface PaperServiceOptions {
   isLocked?: () => boolean
   /** Archived accounts are frozen as well; asked before `isLocked`. */
   isArchived?: () => boolean
+  /** Names for instruments the ledger does not name; shared by every account. */
+  directory?: InstrumentDirectory
 }
 
 /** Why the account is locked, flattened to one readable line. */
@@ -129,7 +132,8 @@ export class PaperService {
 
   /** Attach the on-disk location so a locked account is repairable from a reply. */
   private viewOf(state: AccountState): AccountView {
-    const view = toAccountView(state)
+    const named = this.options.directory?.applyTo(state) ?? state
+    const view = toAccountView(named)
     const path = this.options.repo.ledgerPath
     return path === undefined ? view : { ...view, ledgerPath: path }
   }
@@ -172,7 +176,10 @@ export class PaperService {
   /** Open if needed, then advance the clock; every public read uses this. */
   private async sync(): Promise<AccountState> {
     await this.ensureAccount()
-    return this.advanceTo()
+    const state = await this.advanceTo()
+    // The cache is read once; views resolve names synchronously afterwards.
+    await this.options.directory?.prime()
+    return state
   }
 
   private async tradeDateForNow(): Promise<string> {
@@ -496,18 +503,30 @@ export class PaperService {
     const live = result.quotes[0]
     // A zero last price is unusable under M2; treat it as "no quote" so a market
     // order is rejected or falls back to the manual reference, never left resting.
-    if (live !== undefined && Number.isFinite(live.last) && live.last > 0) return this.withPrevClose(live)
+    if (live !== undefined && Number.isFinite(live.last) && live.last > 0) return this.withName(await this.withPrevClose(live))
     if (draft.price !== undefined && draft.price > 0) {
       const fetchedAt = this.ts()
-      return this.withPrevClose({
+      return this.withName(await this.withPrevClose({
         symbol: draft.symbol,
         last: roundPrice(draft.price),
         marketTs: fetchedAt,
         fetchedAt,
         source: 'manual',
-      })
+      }))
     }
     return null
+  }
+
+  /**
+   * A quote carries the instrument's name only when the upstream row had one
+   * (the quote endpoints are K-line rows). The directory is the fallback, so an
+   * order placed from a hand-typed code still records a name and the ST band can
+   * be derived from it.
+   */
+  private async withName(quote: Quote): Promise<Quote> {
+    if (quote.name !== undefined && quote.name !== '') return quote
+    const name = await this.options.directory?.name(quote.symbol)
+    return name === undefined ? quote : { ...quote, name }
   }
 
   private async withPrevClose(quote: Quote): Promise<Quote> {
@@ -883,8 +902,28 @@ export class PaperService {
     }
   }
 
-  async orders(): Promise<OrderView[]> {
+  /**
+   * Manual "fill in the names" action: ask upstream for every current position
+   * and resting order whose name is still unknown. Bounded, and it bypasses the
+   * cached miss so a repeated click after the network returns actually retries.
+   */
+  async fillInstrumentNames(limit: number = INSTRUMENT_FILL_LIMIT): Promise<FillNamesResult> {
+    const directory = this.options.directory
+    if (directory === undefined) return { asked: 0, filled: 0, missing: 0 }
     const state = await this.sync()
+    const symbols = new Set<string>()
+    for (const position of Object.values(state.positions)) symbols.add(position.symbol)
+    for (const order of Object.values(state.orders)) {
+      if (order.status === 'pending' || order.status === 'queued' || order.status === 'partially_filled') symbols.add(order.symbol)
+    }
+    const missing = [...symbols].filter(symbol => directory.peek(symbol) === undefined)
+    const capped = Math.max(1, Math.min(limit, INSTRUMENT_FILL_LIMIT))
+    return directory.fill(missing.slice(0, capped), { force: true })
+  }
+
+  async orders(): Promise<OrderView[]> {
+    const synced = await this.sync()
+    const state = this.options.directory?.applyTo(synced) ?? synced
     return Object.values(state.orders)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map(toOrderView)

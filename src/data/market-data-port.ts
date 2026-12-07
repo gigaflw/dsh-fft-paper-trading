@@ -16,6 +16,14 @@ export interface BarsResult {
   noticeCode?: string
 }
 
+/** Names learned for symbols whose ledger record carries none. */
+export interface NameLookupResult {
+  state: 'ok' | 'failed'
+  names: Record<string, string>
+  notice?: string
+  noticeCode?: string
+}
+
 export interface DistributionResult {
   state: DataState
   /** Canonical id → what that instrument paid per share; absent means nothing. */
@@ -35,4 +43,9 @@ export interface MarketDataPort {
   marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult>
   /** Cash distributions for one trade date; the adapter picks the source per class. */
   distributions(symbols: string[], date: string): Promise<DistributionResult>
+  /**
+   * Optional: resolve display names for instruments the ledger does not name.
+   * Adapters that cannot answer leave it out rather than returning an error.
+   */
+  lookupNames?(symbols: readonly string[]): Promise<NameLookupResult>
 }

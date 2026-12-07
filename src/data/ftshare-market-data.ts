@@ -1,7 +1,8 @@
 import type { Bar, DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
 import { todayTradeDate } from '../core/calendar.js'
+import { profileOf } from '../core/instrument.js'
 import { boardOf, tryParseSymbol } from '../core/symbol.js'
-import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, MarketDataPort, NameLookupResult, QuoteResult } from './market-data-port.js'
 
 /** Structural slice of `ctx.ftshareData`; no runtime import across packages. */
 export interface FtshareToolInfoLike {
@@ -557,6 +558,39 @@ export class FtshareMarketData implements MarketDataPort {
    * the local check drops rows, which is acceptable for a list the user opens
    * on demand.
    */
+  /**
+   * Display names, one request per symbol.
+   *
+   * The quote endpoints are K-line endpoints and carry no name, so a fund asks
+   * the fund basic-info interface and a stock reuses the search index with the
+   * code as the query. A miss is not an error: the caller caches it and the
+   * panel keeps its placeholder.
+   */
+  async lookupNames(symbols: readonly string[]): Promise<NameLookupResult> {
+    const names: Record<string, string> = {}
+    for (const symbol of symbols) {
+      const parsed = tryParseSymbol(symbol)
+      if (!parsed.ok) continue
+      const id = parsed.symbol.id
+      const code = id.slice(0, 6)
+      try {
+        if (profileOf(id).class === 'fund') {
+          const result = await this.call('ft_v1_fund_fund_basicinfo', { fund_code: code, page: 1, page_size: 5 })
+          const name = result.rows
+            .map(row => pickString(row, ['name', 'fund_name', 'short_name', 'fund_short_name', '基金简称', '基金名称']))
+            .find(item => item !== undefined && item.trim() !== '')
+          if (name !== undefined) names[id] = name.trim()
+        } else {
+          const hit = (await this.search(id, 10)).find(item => item.symbol === id)
+          if (hit !== undefined && hit.name.trim() !== '') names[id] = hit.name.trim()
+        }
+      } catch {
+        // A name is optional; the caller records the miss and moves on.
+      }
+    }
+    return { state: Object.keys(names).length > 0 ? 'ok' : 'failed', names }
+  }
+
   async marketList(input: { board?: string; page?: number; pageSize?: number } = {}): Promise<MarketListResult> {
     const page = Math.max(1, input.page ?? 1)
     const pageSize = Math.min(Math.max(1, input.pageSize ?? 50), 500)
