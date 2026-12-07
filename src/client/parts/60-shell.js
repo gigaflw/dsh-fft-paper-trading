@@ -21,6 +21,25 @@
       )
     }
 
+    /** Market value of one holding in cents; older rows may omit the field. */
+    function holdingValueCents(position) {
+      if (isFiniteNumber(position.marketValueCents)) return position.marketValueCents
+      const qty = isFiniteNumber(position.qty) ? position.qty : 0
+      const cost = isFiniteNumber(position.avgCost) ? position.avgCost : 0
+      return Math.round(qty * cost * 100)
+    }
+
+    /** The symbol of the largest holding by market value, or '' when flat. */
+    function biggestHolding(positions) {
+      let best = null
+      for (const position of positions) {
+        const value = holdingValueCents(position)
+        if (!(value > 0)) continue
+        if (best === null || value > best.value) best = { symbol: position.symbol, value }
+      }
+      return best === null ? '' : best.symbol
+    }
+
     function StockDashboard({ renderSlot, accountSwitch }) {
       const [account, setAccount] = useState(null)
       const [orders, setOrders] = useState([])
@@ -73,10 +92,12 @@
       useEffect(() => { shortlistRef.current = shortlist }, [shortlist])
       const [shortlistOnly, setShortlistOnly] = useState(false)
       const [form, setForm] = useState({
-        symbol: '600519.SH',
+        // Filled from the account's biggest holding once it loads; an empty
+        // ticket beats a random hard-coded stock.
+        symbol: '',
         side: 'buy',
         type: 'market',
-        qty: '',
+        qty: '100',
         limitPrice: '',
         price: '',
         note: '',
@@ -103,7 +124,18 @@
 
       const formSymbol = useRef(form.symbol)
       useEffect(() => { formSymbol.current = form.symbol }, [form.symbol])
-
+      /** The user picked the symbol; the account default must not overwrite it. */
+      const symbolTouched = useRef(false)
+      /** This account already got its default symbol (polls must not re-pick). */
+      const defaultSymbolApplied = useRef(false)
+      /** Last symbol this panel pushed, with its time, to spot echoe from the chart. */
+      const programmatic = useRef({ at: 0, symbol: '' })
+      const markSymbolTouched = useCallback(() => { symbolTouched.current = true }, [])
+      const applySymbol = useCallback(symbol => {
+        programmatic.current = { at: Date.now(), symbol }
+        formSymbol.current = symbol
+        setForm(prev => ({ ...prev, symbol }))
+      }, [])
       const loadAll = useCallback(async (quiet = false, reviewPeriod = periodRef.current) => {
         const seq = ++loadAllSeq.current
         const requestedPeriod = reviewPeriod
@@ -202,6 +234,29 @@
         restoreArchived, accountEditor, setAccountEditor, submitAccountEditor, runAccountAction,
       } = registry
 
+      /** The account whose default symbol has already been considered. */
+      const symbolAccount = useRef(null)
+      useEffect(() => {
+        if (account === null) return
+        // A different account starts with a clean "untouched" flag, but keeps
+        // whatever the reader had loaded when it has no holdings.
+        if (symbolAccount.current !== currentAccountId) {
+          symbolAccount.current = currentAccountId
+          symbolTouched.current = false
+          defaultSymbolApplied.current = false
+        }
+        if (defaultSymbolApplied.current) return
+        if (symbolTouched.current) return
+        const picked = biggestHolding(account.positions ?? [])
+        // The first account read may still be carrying no positions; only lock
+        // the default in once there is something to pick.
+        if (picked === '') return
+        defaultSymbolApplied.current = true
+        if (String(formSymbol.current).trim() !== '') return
+        applySymbol(picked)
+      }, [account, currentAccountId, applySymbol])
+
+
       const notes = useAccountNotes(request, currentAccountId, tab)
 
       const tick = useCallback(async () => {
@@ -280,10 +335,13 @@
       const klineIdentity = useCallback((symbol, name) => {
         const next = foldHostSymbol(symbol)
         if (!next || next === String(formSymbol.current).trim().toUpperCase()) return
-        formSymbol.current = next
-        setForm(prev => ({ ...prev, symbol: next }))
+        // The chart also republishes the symbol we just pushed; a late echo must
+        // not bounce the field back to the previous instrument.
+        if (Date.now() - programmatic.current.at < 300) return
+        markSymbolTouched()
+        applySymbol(next)
         setNotice(name ? `已从 K 线选择 ${name}` : '')
-      }, [])
+      }, [applySymbol, markSymbolTouched])
 
       useEffect(() => { void loadBars() }, [loadBars])
 
@@ -333,11 +391,10 @@
       }, [])
 
       const adoptQuote = useCallback(symbol => {
-        const next = symbol
-        formSymbol.current = next
-        setForm(prev => ({ ...prev, symbol: next }))
+        markSymbolTouched()
+        applySymbol(symbol)
         setTab('trade')
-      }, [])
+      }, [applySymbol, markSymbolTouched])
 
       const doSubmit = useCallback(async () => {
         if (submitting.current) return
@@ -517,12 +574,22 @@
       const history = useMemo(() => orders.filter(order => order.status !== 'pending' && order.status !== 'queued' && order.status !== 'partially_filled'), [orders])
       const positions = account?.positions ?? []
 
+      /** A book row only loads the instrument; direction and size stay as they are. */
+      const pickSymbol = useCallback(symbol => {
+        if (symbol === '') return
+        markSymbolTouched()
+        applySymbol(symbol)
+        setTab('trade')
+      }, [applySymbol, markSymbolTouched])
+
       /** Selling from a book only fills the ticket; the user still confirms. */
       const sellPosition = useCallback(position => {
+        markSymbolTouched()
+        programmatic.current = { at: Date.now(), symbol: position.symbol }
         formSymbol.current = position.symbol
         setForm(prev => ({ ...prev, symbol: position.symbol, side: 'sell', type: 'market', qty: String(Math.min(position.available, position.qty)) }))
         setTab('trade')
-      }, [])
+      }, [markSymbolTouched])
 
       if (account === null) {
         return h('div', { className: 'pt-inner' },
@@ -665,6 +732,11 @@
                   positions, pending,
                   onCancel: cancel,
                   onSell: sellPosition,
+                  onPick: pickSymbol,
+                  onSymbolInput: value => {
+                    markSymbolTouched()
+                    setForm(prev => ({ ...prev, symbol: symbolInput(value) }))
+                  },
                 }) : null,
                 tab === 'basket' ? h(BasketTab, { account, onDone: refreshAll, resetNonce }) : null,
                 tab === 'market' ? h(MarketTab, {
@@ -698,7 +770,11 @@
             ),
             h(KlinePane, {
               renderSlot,
-              symbol: quote && quote.symbol ? quote.symbol : form.symbol,
+              // A canonical code in the ticket drives the chart at once; a
+              // half-typed one keeps the last confirmed instrument.
+              symbol: /^\d{6}\.(SH|SZ|BJ)$/.test(foldHostSymbol(form.symbol))
+                ? foldHostSymbol(form.symbol)
+                : (quote && quote.symbol ? quote.symbol : form.symbol),
               quote,
               bars,
               error: barError,

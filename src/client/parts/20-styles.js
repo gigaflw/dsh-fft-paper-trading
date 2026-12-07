@@ -279,6 +279,9 @@
       .pt-book-scroll { flex:1 1 auto; min-height:0; overflow:auto; }
       .pt-book-empty { display:flex; align-items:center; justify-content:center; min-height:84px; }
       .pt-table-wrap { overflow-x:auto; min-width:0; }
+      /* A book row loads its instrument into the ticket. */
+      .pt-pick-row { cursor:pointer; }
+      .pt-pick-row:hover { background:var(--dsw-alias-interactive-bg-hover, #eef1f5); }
       .pt-note-cell { display:inline-block; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
       .pt-table { width:100%; border-collapse:collapse; font-size:12px; min-width:0; }
       .pt-table th { text-align:left; font-weight:500; color:var(--dsw-alias-label-secondary, #49525f);

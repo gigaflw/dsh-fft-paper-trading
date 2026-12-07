@@ -5,6 +5,7 @@
     function TradeTab({
       account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError, previewHint,
       busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onSell,
+      onPick, onSymbolInput,
     }) {
       // Default to whichever book has content; the toggle keeps both one click away.
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
@@ -27,7 +28,7 @@
               h(Field, { label: '代码', span: true }, h('input', {
                 className: 'pt-input', value: form.symbol, maxLength: 12, spellCheck: false,
                 placeholder: '600519 / 000001.SZ',
-                onChange: event => setForm(prev => ({ ...prev, symbol: symbolInput(event.target.value) })),
+                onChange: event => onSymbolInput(event.target.value),
               })),
               h('div', { className: 'pt-span-2 pt-field-pair' },
                 h(Field, { label: '方向' }, h('div', { className: 'pt-seg' },
@@ -111,13 +112,13 @@
             receipt ? h(ReceiptLine, { receipt }) : null,
           ),
         ),
-        h(TradeBook, { positions, pending, book, setBook, busy, onCancel, onSell }),
+        h(TradeBook, { positions, pending, book, setBook, busy, onCancel, onSell, onPick }),
       )
     }
 
     /** Compact holdings/orders book, pinned under the ticket so the left column
         always reaches the K-line's bottom edge. */
-    function TradeBook({ positions, pending, book, setBook, busy, onCancel, onSell }) {
+    function TradeBook({ positions, pending, book, setBook, busy, onCancel, onSell, onPick }) {
       const showPositions = book === 'positions'
       return h('div', { className: 'pt-card pt-trade-book' },
         h('div', { className: 'pt-book-head' },
@@ -136,7 +137,12 @@
                   ['代码', '名称', '数量', '可卖', '成本', '现价', '浮盈亏'].map(label => h('th', { key: label }, label)),
                   h('th', null, '操作'),
                 )),
-                h('tbody', null, positions.map(position => h('tr', { key: position.symbol },
+                h('tbody', null, positions.map(position => h('tr', {
+                  key: position.symbol,
+                  className: 'pt-pick-row',
+                  onClick: () => onPick(position.symbol),
+                  title: '点击载入这只标的',
+                },
                   h('td', null, position.symbol),
                   h('td', null, position.name ?? '—'),
                   h('td', null, count(position.qty)),
@@ -145,7 +151,9 @@
                   h('td', null, price(position.lastPrice, position.priceDecimals)),
                   h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
                   h('td', null, h('button', {
-                    className: 'pt-btn', onClick: () => onSell(position), disabled: !(position.available > 0),
+                    className: 'pt-btn',
+                    onClick: event => { event.stopPropagation(); onSell(position) },
+                    disabled: !(position.available > 0),
                     title: position.available > 0 ? undefined : 'T+1：今日买入的明日可卖',
                   }, '卖出')),
                 ))),
@@ -157,14 +165,23 @@
                   ['代码', '方向', '类型', '数量', '限价', '状态'].map(label => h('th', { key: label }, label)),
                   h('th', null, '操作'),
                 )),
-                h('tbody', null, pending.map(order => h('tr', { key: order.id },
+                h('tbody', null, pending.map(order => h('tr', {
+                  key: order.id,
+                  className: 'pt-pick-row',
+                  onClick: () => onPick(order.symbol),
+                  title: '点击载入这只标的',
+                },
                   h('td', null, order.symbol),
                   h('td', null, order.side === 'buy' ? '买' : '卖'),
                   h('td', null, order.type === 'limit' ? '限价' : '市价'),
                   h('td', null, count(order.qty)),
                   h('td', null, order.limitPrice === undefined ? '—' : price(order.limitPrice, order.priceDecimals)),
                   h('td', null, STATUS_TEXT[order.status] ?? order.status),
-                  h('td', null, h('button', { className: 'pt-btn', onClick: () => onCancel(order.id), disabled: busy }, '撤单')),
+                  h('td', null, h('button', {
+                    className: 'pt-btn',
+                    onClick: event => { event.stopPropagation(); onCancel(order.id) },
+                    disabled: busy,
+                  }, '撤单')),
                 ))),
               )),
         ),

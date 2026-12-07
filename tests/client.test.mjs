@@ -430,3 +430,29 @@ test('browser bundle: banners carry configuration only, failures live on the bad
   // "key invalid": the remedy branches on the configured state first.
   assert.match(source, /reason === 'invalid-key' && state === 'free'/)
 })
+
+test('browser bundle: the ticket starts from the biggest holding', () => {
+  assert.match(source, /symbol: '',\n\s*side: 'buy',\n\s*type: 'market',\n\s*qty: '100',/)
+  assert.match(source, /function holdingValueCents/)
+  assert.match(source, /function biggestHolding/)
+  assert.match(source, /biggestHolding\(account\.positions \?\? \[\]\)/)
+  // The user's own pick must win over the account default.
+  assert.match(source, /symbolTouched\.current/)
+  assert.match(source, /defaultSymbolApplied\.current/)
+  // A canonical code in the ticket drives the chart at once; a half-typed one
+  // keeps the last confirmed instrument.
+  assert.ok(source.includes('^\\d{6}\\.(SH|SZ|BJ)$'), 'the canonical-symbol guard is missing')
+  // A late echo from the chart must not bounce the field back.
+  assert.match(source, /programmatic\.current\.at < 300/)
+})
+
+test('browser bundle: a book row loads its instrument', () => {
+  assert.match(source, /className: 'pt-pick-row'/)
+  assert.match(source, /onClick: \(\) => onPick\(position\.symbol\)/)
+  assert.match(source, /onClick: \(\) => onPick\(order\.symbol\)/)
+  // The row action must not also fire the row click.
+  assert.match(source, /event\.stopPropagation\(\); onSell\(position\)/)
+  assert.match(source, /event\.stopPropagation\(\); onCancel\(order\.id\)/)
+  assert.match(source, /const pickSymbol = useCallback/)
+  assert.match(source, /onSymbolInput/)
+})

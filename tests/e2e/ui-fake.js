@@ -527,6 +527,12 @@
     if (name === 'stock') {
       // The panel is ready before the account RPC lands; wait for the ticket.
       await e2e.wait(() => document.querySelector('.pt-ticket-form input.pt-input'))
+      // The ticket fills itself from the biggest holding; wait for its estimate
+      // so the assertions read the settled state instead of the first paint.
+      await e2e.wait(() => (document.querySelector('.pt-preview-pane')?.innerText ?? '').includes('预估成交价'), 5000)
+      const ticketInputs = [...document.querySelectorAll('.pt-ticket-form input')]
+      result.defaultSymbol = ticketInputs[0]?.value ?? null
+      result.defaultQty = ticketInputs[1]?.value ?? null
       result.tabs = [...document.querySelectorAll('.pt-tab')].map(el => el.textContent.trim())
       result.stats = [...document.querySelectorAll('.pt-stat')].map(el => el.innerText.replace(/\n/g, ' '))
       result.previewText = e2e.text('.pt-preview-pane')
@@ -661,8 +667,9 @@
         return error && error.innerText.includes('代码格式应为') ? error.innerText : null
       }, 5000)
       // Completing the draft hands the quote to the preview: the old symbol's
-      // error must disappear instead of sticking to the corrected ticket.
-      e2e.setInput(inputs[1], '100')
+      // error must disappear instead of sticking to the corrected ticket. The
+      // quantity has to change — the ticket already carries the default lot.
+      e2e.setInput(inputs[1], '200')
       result.errorAfter = await e2e.wait(() => {
         const error = document.querySelector('.pt-ticket-form .pt-error')
         return error === null ? 'gone' : null
@@ -1372,6 +1379,7 @@
         quote: { ...quote, last: 1318, marketTs: ts() }, warnings: ['可用资金不足，最多可买 0 股'],
       }))
       const inputs = [...document.querySelectorAll('.pt-ticket-form input')]
+      e2e.setInput(inputs[0], '600519.SH')
       e2e.setInput(inputs[1], '1000')
       result.title = await e2e.wait(() => {
         const button = document.querySelector('.pt-ticket-submit')
@@ -1390,6 +1398,7 @@
       e2e.click(e2e.byText('卖出')[0])
       await new Promise(done => setTimeout(done, 200))
       const inputs = [...document.querySelectorAll('.pt-ticket-form input')]
+      e2e.setInput(inputs[0], '600519.SH')
       e2e.setInput(inputs[1], '200')
       result.title = await e2e.wait(() => {
         const button = document.querySelector('.pt-ticket-submit')
@@ -1412,6 +1421,7 @@
       e2e.click(e2e.byText('限价')[0])
       await new Promise(done => setTimeout(done, 200))
       const inputs = [...document.querySelectorAll('.pt-ticket-form input')]
+      e2e.setInput(inputs[0], '600519.SH')
       e2e.setInput(inputs[1], '100')
       e2e.setInput(inputs[2], '2000')
       result.title = await e2e.wait(() => {
@@ -1442,7 +1452,10 @@
         const button = document.querySelector('.pt-ticket-submit')
         return button && button.disabled && button.title.includes('无行情') ? button.title : null
       }, 4000)
-      result.preview = e2e.text('.pt-preview-pane')
+      result.preview = await e2e.wait(() => {
+        const text = document.querySelector('.pt-preview-pane')?.innerText ?? ''
+        return text.includes('没有可用行情') ? text : null
+      }, 4000)
       return result
     }
     if (name === 'futures-no-quote') {
