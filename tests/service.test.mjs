@@ -49,6 +49,27 @@ function setQuote(data, price, ts) {
   data.prices.set('600519.SH', quote)
 }
 
+test('service: a position without a ledger name borrows the quote name', async () => {
+  const home = makeHome('position-name')
+  const data = makeData()
+  const repo = new AccountRepo({ home, accountId: 'default' })
+  const service = new PaperService({ repo, data, calendar: new WeekdayTradingCalendar(), now: () => DAY1 })
+  try {
+    // A nameless quote stands in for an old fill whose order carried no name.
+    data.prices.set('600519.SH', { symbol: '600519.SH', last: 10, marketTs: DAY1_ISO, fetchedAt: DAY1_ISO })
+    const buy = await service.place({ symbol: '600519.SH', side: 'buy', type: 'market', qty: 100 })
+    assert.equal(buy.status, 'filled')
+    assert.equal((await service.account()).positions[0].name, undefined)
+
+    // The next tick sees the name; the view follows without a ledger event.
+    setQuote(data, 10, DAY1_ISO)
+    await service.tick()
+    assert.equal((await service.account()).positions[0].name, '贵州茅台')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('service: buy, T+1 block, next-day sell, review and reset', async () => {
   const home = makeHome('service')
   const data = makeData()

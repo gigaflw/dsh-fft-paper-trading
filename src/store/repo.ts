@@ -48,6 +48,13 @@ export class AccountRepo extends LedgerRepoBase<AccountState, LedgerEvent> imple
         if (position !== undefined) {
           position.lastPrice = quote.last
           position.lastTs = quote.marketTs ?? undefined
+          // The name is display data, not ledger state. A fill placed without a
+          // quote (or by an agent that only knew the symbol) left it empty, and
+          // the positions table would stay blank forever; the quote names the
+          // instrument, so borrow it until a ledger row carries one.
+          if ((position.name === undefined || position.name === '') && quote.name !== undefined && quote.name !== '') {
+            position.name = quote.name
+          }
         }
       }
       return state
