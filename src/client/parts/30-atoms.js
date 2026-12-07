@@ -274,6 +274,105 @@
             h('button', { className: 'pt-btn', onClick: dismiss, title: '本类原因不再提示' }, '关闭'))))
     }
 
+    /** One character cell of a rolling number, in the row's own line height. */
+    const ROLL_CELL = 1.5
+
+    /** Build one reel per digit; separators keep a fixed slot of their own. */
+    function buildRoll(node, text) {
+      if (node === null) return
+      node.textContent = ''
+      for (const ch of text) {
+        if (/\d/.test(ch)) {
+          const reel = document.createElement('span')
+          reel.className = 'pt-reel'
+          const strip = document.createElement('span')
+          strip.className = 'pt-strip'
+          // 0–9 twice: one upward lap never runs out of cells.
+          for (const pass of [0, 1]) {
+            for (const digit of '0123456789') {
+              const cell = document.createElement('span')
+              cell.textContent = digit
+              strip.append(cell)
+            }
+          }
+          strip.style.transform = `translateY(${-Number(ch) * ROLL_CELL}em)`
+          reel.dataset.digit = ch
+          reel.dataset.pos = ch
+          reel.append(strip)
+          node.append(reel)
+        } else {
+          const sep = document.createElement('span')
+          sep.className = 'pt-reel-sep'
+          sep.textContent = ch
+          node.append(sep)
+        }
+      }
+    }
+
+    /**
+     * Roll to `text`, always upward.
+     *
+     * A digit that grows and a digit that shrinks both move the strip up by the
+     * forward distance, so the last digit is the only one that ever looks like
+     * it moves backwards (9 → 0 through the pad). Changed digits are the only
+     * ones touched; the loop reset at the tenth cell is invisible because both
+     * positions show the same numeral.
+     */
+    function rollTo(node, text) {
+      if (node === null) return
+      const digits = text.replace(/[^0-9]/g, '').length
+      const reels = node.querySelectorAll('.pt-reel')
+      if (reels.length !== digits) {
+        buildRoll(node, text)
+        return
+      }
+      let index = 0
+      for (const ch of text) {
+        if (!/\d/.test(ch)) continue
+        const reel = reels[index++]
+        const strip = reel.firstElementChild
+        const target = Number(ch)
+        const delta = (target - Number(reel.dataset.digit) + 10) % 10
+        if (delta === 0) continue
+        const next = Number(reel.dataset.pos) + delta
+        strip.style.transform = `translateY(${-next * ROLL_CELL}em)`
+        reel.dataset.digit = String(target)
+        reel.dataset.pos = String(next % 10)
+        const settle = () => {
+          strip.removeEventListener('transitionend', settle)
+          if (next >= 10) {
+            strip.style.transition = 'none'
+            strip.style.transform = `translateY(${-(next - 10) * ROLL_CELL}em)`
+            void strip.offsetHeight
+            strip.style.transition = ''
+          }
+        }
+        strip.addEventListener('transitionend', settle)
+      }
+    }
+
+    /**
+     * A formatted number whose digits roll upward when the value changes.
+     *
+     * Used where a value is re-priced on a timer: printing a loading line made
+     * the ticket change height on every poll, and a scale animation would move
+     * the layout around. The roll only touches the digits that changed.
+     */
+    function RollingNumber({ text }) {
+      const ref = useRef(null)
+      const shown = useRef('')
+      useEffect(() => {
+        buildRoll(ref.current, text)
+        shown.current = text
+      }, [])
+      useEffect(() => {
+        if (shown.current === text) return
+        shown.current = text
+        rollTo(ref.current, text)
+      }, [text])
+      return h('span', { ref, className: 'pt-roll' })
+    }
+
     /**
      * Support entry: a plain link to the public issue form. It reads nothing
      * from the ledger, so it is safe to show in every account state — including

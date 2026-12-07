@@ -186,6 +186,12 @@
          while the quote is still loading. */
       .pt-quote-hint { color:var(--dsw-alias-label-secondary, #49525f); }
       .pt-preview div { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
+      /* Rolling digits: one fixed cell per character, one upward roll per change. */
+      .pt-roll { display:inline-flex; align-items:center; height:1.5em; font-variant-numeric:tabular-nums; }
+      .pt-reel { display:inline-block; height:1.5em; overflow:hidden; width:.62em; }
+      .pt-strip { display:flex; flex-direction:column; transition:transform .24s cubic-bezier(.2,.8,.2,1); }
+      .pt-strip > span { height:1.5em; line-height:1.5em; text-align:center; }
+      .pt-reel-sep { display:inline-block; width:.42em; height:1.5em; line-height:1.5em; text-align:center; }
       .pt-preview .pt-warn { color:var(--dsw-alias-state-warn-primary, #8a6410); display:block; }
       .pt-receipt { margin-top:8px; padding:7px 9px; font-size:12px; border-radius:var(--dsw-radius-xs, 4px);
         border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.16));

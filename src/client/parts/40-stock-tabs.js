@@ -18,9 +18,7 @@
           : previewState === 'loading'
             ? '取行情…'
             : form.type === 'limit' ? '未取到行情，可填限价' : '未取到行情，可填参考价'
-      const emptyPreview = previewHint !== ''
-        ? previewHint
-        : previewState === 'loading' ? '计算中…' : previewError !== '' ? previewError : '计算中…'
+      const priced = preview !== null && preview.price > 0
       return h('div', { className: 'pt-trade' },
         h('div', { className: 'pt-card pt-ticket-card' },
           h('div', { className: 'pt-ticket' },
@@ -76,20 +74,35 @@
             ),
             h('div', { className: 'pt-preview-pane' },
               h('div', { className: 'pt-card-title', style: { marginBottom: 6 } }, '预览'),
-              preview ? (preview.price > 0 ? h('div', { className: 'pt-preview' },
-                h('div', null, h('span', null, '预估成交价'), h('span', null, price(preview.price, preview.priceDecimals))),
-                h('div', null, h('span', null, '金额'), h('span', null, cents(preview.amountCents))),
-                h('div', null, h('span', null, '佣金'), h('span', null, cents(preview.commissionCents))),
-                h('div', null, h('span', null, '印花税'), h('span', null, cents(preview.stampCents))),
-                h('div', null, h('span', null, '过户费'), h('span', null, cents(preview.transferCents))),
+              // The rows are always mounted: an estimate arriving, or being
+              // re-priced on the poll, must not change the ticket's height. The
+              // numbers roll instead of printing a loading line.
+              h('div', { className: 'pt-preview' },
+                h('div', null, h('span', null, '预估成交价'),
+                  h(RollingNumber, { text: priced ? price(preview.price, preview.priceDecimals) : '—' })),
+                h('div', null, h('span', null, '金额'),
+                  h(RollingNumber, { text: priced ? cents(preview.amountCents) : '—' })),
+                h('div', null, h('span', null, '佣金'), h('span', null, priced ? cents(preview.commissionCents) : '—')),
+                h('div', null, h('span', null, '印花税'), h('span', null, priced ? cents(preview.stampCents) : '—')),
+                h('div', null, h('span', null, '过户费'), h('span', null, priced ? cents(preview.transferCents) : '—')),
                 h('div', null, h('span', null, '成交后现金'),
-                  h('span', { className: preview.cashAfterCents < 0 ? 'pt-risk-high' : undefined }, cents(preview.cashAfterCents)),
+                  priced
+                    ? h('span', { className: preview.cashAfterCents < 0 ? 'pt-risk-high' : undefined },
+                      h(RollingNumber, { text: cents(preview.cashAfterCents) }))
+                    : h('span', null, '—'),
                 ),
-                h('div', null, h('span', null, '最多可买'), h('span', null, `${count(preview.maxBuyQty)} ${preview.unit}`)),
-                previewState === 'loading' ? h('div', { className: 'pt-note' }, '计算中…') : null,
-                preview.warnings.length > 0 ? h(Reveal, null, h('div', { className: 'pt-warn' }, preview.warnings.join('；'))) : null,
-                previewState === 'error' && previewError !== '' ? h(Reveal, null, h('div', { className: 'pt-warn' }, previewError)) : null,
-              ) : h('div', { className: 'pt-empty' }, '没有可用行情，请填写参考价或改用限价单')) : h('div', { className: 'pt-empty' }, emptyPreview),
+                h('div', null, h('span', null, '最多可买'),
+                  h('span', null, priced ? `${count(preview.maxBuyQty)} ${preview.unit}` : '—')),
+              ),
+              priced && preview.warnings.length > 0
+                ? h(Reveal, null, h('div', { className: 'pt-warn' }, preview.warnings.join('；')))
+                : null,
+              priced && previewState === 'error' && previewError !== ''
+                ? h(Reveal, null, h('div', { className: 'pt-warn' }, previewError))
+                : null,
+              !priced && preview !== null
+                ? h(Reveal, null, h('div', { className: 'pt-note' }, '没有可用行情，请填写参考价或改用限价单'))
+                : null,
             ),
           ),
           h('div', { className: 'pt-ticket-foot' },

@@ -529,7 +529,9 @@
       await e2e.wait(() => document.querySelector('.pt-ticket-form input.pt-input'))
       // The ticket fills itself from the biggest holding; wait for its estimate
       // so the assertions read the settled state instead of the first paint.
-      await e2e.wait(() => (document.querySelector('.pt-preview-pane')?.innerText ?? '').includes('预估成交价'), 5000)
+      // The preview rows are always mounted now, so wait for the first estimate
+      // itself (the cash line grows a 最多可买 tail only once it lands).
+      await e2e.wait(() => (document.querySelector('.pt-ticket-meta')?.innerText ?? '').includes('最多可买'), 5000)
       const ticketInputs = [...document.querySelectorAll('.pt-ticket-form input')]
       result.defaultSymbol = ticketInputs[0]?.value ?? null
       result.defaultQty = ticketInputs[1]?.value ?? null
