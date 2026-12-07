@@ -182,6 +182,9 @@
         background:var(--dsw-alias-bg-layer-2, #f7f8fa); font-variant-numeric:tabular-nums;
         border:0.5px solid var(--dsw-alias-border-l4, rgba(45,49,66,.08)); }
       .pt-preview { display:flex; flex-direction:column; gap:1px; }
+      /* The hint shares the quote line's metrics, so the strip keeps one height
+         while the quote is still loading. */
+      .pt-quote-hint { color:var(--dsw-alias-label-secondary, #49525f); }
       .pt-preview div { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
       .pt-preview .pt-warn { color:var(--dsw-alias-state-warn-primary, #8a6410); display:block; }
       .pt-receipt { margin-top:8px; padding:7px 9px; font-size:12px; border-radius:var(--dsw-radius-xs, 4px);

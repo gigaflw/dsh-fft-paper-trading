@@ -52,15 +52,20 @@
                   : { ...prev, price: value }),
               })),
               h('div', { className: 'pt-span-2' },
-                quote
-                  ? h('div', { className: 'pt-quote' },
-                    h('span', null, symbolText(quote)),
-                    h('span', null, `${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}`),
-                    h('span', { className: 'pt-note' }, quoteUpdateText(quote)),
-                    h('span', { className: 'pt-note' }, `来源 ${quoteSourceText(quote)}`),
-                    quoteNotice !== '' && preview === null ? h('span', { className: 'pt-note' }, quoteNotice) : null,
-                  )
-                  : h('div', { className: 'pt-note' }, quoteHint),
+                // The strip is always mounted: swapping a 20px hint for a 35px
+                // quote row moved the ticket (and everything under it) by 15px
+                // half a second after the page opened.
+                h('div', { className: 'pt-quote' },
+                  quote
+                    ? [
+                      h('span', { key: 'symbol' }, symbolText(quote)),
+                      h('span', { key: 'price' }, `${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}`),
+                      h('span', { key: 'time', className: 'pt-note' }, quoteUpdateText(quote)),
+                      h('span', { key: 'source', className: 'pt-note' }, `来源 ${quoteSourceText(quote)}`),
+                      quoteNotice !== '' && preview === null ? h('span', { key: 'notice', className: 'pt-note' }, quoteNotice) : null,
+                    ]
+                    : h('span', { className: 'pt-quote-hint' }, quoteHint),
+                ),
               ),
               h(Field, { label: '备注（复盘用）', span: true }, h('input', {
                 className: 'pt-input', value: form.note, maxLength: 120,
