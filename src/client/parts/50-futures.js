@@ -306,6 +306,8 @@
         return ''
       }, [account, contract, form, status, preview, quote, quoteNotice])
 
+      const submitHard = submitReason !== '' && !SUBMIT_SOFT_REASONS.has(submitReason)
+
       const doSubmit = useCallback(async () => {
         if (submitReason !== '' || submitting.current) return
         submitting.current = true
@@ -463,7 +465,7 @@
           account, searchQuery, setSearchQuery, searchContracts, searching, contracts, contractNotice,
           contract, selectContract, form, setForm, quote: displayQuote, quoteNotice,
           preview, previewState, previewError, previewHint,
-          busy, onSubmit: doSubmit, submitReason, receipt,
+          busy, onSubmit: doSubmit, submitReason, submitHard, receipt,
           positions, pending, onCancel: cancel, onClose: selectPosition,
         })
         : tab === 'positions'
@@ -568,7 +570,7 @@
     function FuturesTradeTab({
       account, searchQuery, setSearchQuery, searchContracts, searching, contracts, contractNotice,
       contract, selectContract, form, setForm, quote, quoteNotice, preview, previewState, previewError, previewHint,
-      busy, onSubmit, submitReason, receipt, positions, pending, onCancel, onClose,
+      busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onClose,
     }) {
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
       const emptyPreview = previewHint !== ''
@@ -667,15 +669,17 @@
             ),
           ),
           h('div', { className: 'pt-ticket-foot' },
-            submitReason !== '' ? h('div', { className: 'pt-note' }, `不可提交：${submitReason}`) : null,
-            h('button', {
-              className: 'pt-btn pt-btn-primary pt-ticket-submit', onClick: onSubmit,
-              title: submitReason || undefined,
-              disabled: busy || submitReason !== '',
-            }, directionText(form.side, form.offset)),
+            h('div', { className: 'pt-ticket-submit-wrap', title: submitReason || undefined },
+              h('button', {
+                className: 'pt-btn pt-btn-primary pt-ticket-submit', onClick: onSubmit,
+                title: submitReason || undefined,
+                disabled: busy || submitReason !== '',
+              }, directionText(form.side, form.offset)),
+            ),
             h('div', { className: 'pt-ticket-meta' },
               h('span', { className: 'pt-note' },
                 `可用 ${money(account.cash)} · 保证金 ${money(account.margin)} · 风险度 ${pct(account.riskRatio)}`),
+              submitHard ? h('span', { className: 'pt-block-hint' }, submitReason) : null,
             ),
             receipt ? h(FuturesReceiptLine, { receipt }) : null,
           ),

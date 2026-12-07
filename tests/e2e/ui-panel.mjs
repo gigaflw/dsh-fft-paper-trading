@@ -551,6 +551,22 @@ try {
   assert('an unaffordable buy is disabled with a reason', typeof stockInsufficient.title === 'string' && stockInsufficient.title.includes('资金不足'), JSON.stringify(stockInsufficient))
   const stockOversell = await scenario('stock-oversell')
   assert('an oversell is disabled with a reason', stockOversell.title === '可卖不足', JSON.stringify(stockOversell))
+  // 不可卖原因现在贴在资金行右侧，并被包在带 title 的容器里：
+  // 禁用按钮会吞掉指针事件，只有外层容器能把悬停提示交给用户。
+  const oversellHint = await evaluate(`(() => {
+    const hint = document.querySelector('.pt-block-hint')
+    const wrap = document.querySelector('.pt-ticket-submit-wrap')
+    const button = document.querySelector('.pt-ticket-submit')
+    return {
+      hint: hint === null ? null : hint.textContent,
+      wrapTitle: wrap === null ? null : wrap.getAttribute('title'),
+      buttonTitle: button === null ? null : button.getAttribute('title'),
+      legacy: document.body.innerText.includes('不可提交'),
+    }
+  })()`)
+  assert('an oversell reason sits on the cash line', oversellHint.hint === '可卖不足', JSON.stringify(oversellHint))
+  assert('a disabled button explains itself on hover', oversellHint.wrapTitle === '可卖不足' && oversellHint.buttonTitle === '可卖不足', JSON.stringify(oversellHint))
+  assert('the standalone reason line is gone', oversellHint.legacy === false, JSON.stringify(oversellHint))
   const stockLimitBand = await scenario('stock-limit-band')
   assert('a limit outside the stock band is disabled', stockLimitBand.title === '价格超出涨跌停', JSON.stringify(stockLimitBand))
   const stockNoQuote = await scenario('stock-no-quote')

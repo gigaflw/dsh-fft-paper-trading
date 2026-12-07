@@ -511,6 +511,8 @@
         if (form.side === 'sell' && preview !== null && qty > preview.availableQty) return '可卖不足'
         return ''
       }, [blocked, form, session, quote, preview])
+      /** Only real blockers get a line; an unfinished form stays quiet. */
+      const submitHard = submitReason !== '' && !SUBMIT_SOFT_REASONS.has(submitReason)
       const pending = useMemo(() => orders.filter(order => order.status === 'pending' || order.status === 'queued' || order.status === 'partially_filled'), [orders])
       const history = useMemo(() => orders.filter(order => order.status !== 'pending' && order.status !== 'queued' && order.status !== 'partially_filled'), [orders])
       const positions = account?.positions ?? []
@@ -658,6 +660,7 @@
                   busy,
                   onSubmit: doSubmit,
                   submitReason,
+                  submitHard,
                   receipt,
                   positions, pending,
                   onCancel: cancel,

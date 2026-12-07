@@ -179,6 +179,16 @@
      * the user to a second, differently-worded URL.
      */
     const KEY_SETTINGS = '设置 → 金融终端'
+    /**
+     * Disable reasons that only mean "the form is not filled in yet". The greyed
+     * button plus the empty field already say so; a written line would read like
+     * an error before the user has done anything. Everything else is a real
+     * blocker and is shown next to the cash line instead.
+     */
+    const SUBMIT_SOFT_REASONS = new Set([
+      '加载账户中', '输入代码', '填写数量', '填写限价', '数量需为正整数', '买入需 100 股/份整数倍',
+      '无行情，请填参考价', '选择合约', '填写手数', '手数需为正整数', '等待行情',
+    ])
     /** One reason per stored value, so a new problem shows again after a dismissal. */
     const DATA_BANNER_DISMISS_KEY = 'paper-trading:data-banner-dismissed'
 

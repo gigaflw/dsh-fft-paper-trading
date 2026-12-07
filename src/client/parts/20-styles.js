@@ -268,6 +268,9 @@
       .pt-ticket-foot { display:flex; flex-direction:column; gap:8px;
         border-top:0.5px solid var(--dsw-alias-border-l4, rgba(45,49,66,.10)); padding-top:10px; }
       .pt-ticket-submit { width:100%; justify-content:center; padding:8px 12px; font-size:13px; }
+      .pt-ticket-submit-wrap { display:block; }
+      /* A real blocker sits next to the cash line, not on a row of its own. */
+      .pt-block-hint { font-size:12px; color:var(--dsw-alias-state-warn-primary, #8a6410); }
       .pt-ticket-meta { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
       /* Always-present book under the ticket: holdings or pending orders, so the
          left column always closes at the K-line's bottom edge. */

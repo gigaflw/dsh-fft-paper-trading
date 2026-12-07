@@ -4,7 +4,7 @@
 
     function TradeTab({
       account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError, previewHint,
-      busy, onSubmit, submitReason, receipt, positions, pending, onCancel, onSell,
+      busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onSell,
     }) {
       // Default to whichever book has content; the toggle keeps both one click away.
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
@@ -92,17 +92,21 @@
             ),
           ),
           h('div', { className: 'pt-ticket-foot' },
-            submitReason !== '' ? h('div', { className: 'pt-note' }, `不可提交：${submitReason}`) : null,
-            h('button', {
-              className: 'pt-btn pt-btn-primary pt-ticket-submit', onClick: onSubmit, title: submitReason || undefined,
-              disabled: busy || submitReason !== '',
-            }, form.side === 'buy' ? '买入' : '卖出'),
+            // The wrapper carries the reason as well: a disabled button swallows
+            // pointer events, and the reason is exactly what a hover needs to say.
+            h('div', { className: 'pt-ticket-submit-wrap', title: submitReason || undefined },
+              h('button', {
+                className: 'pt-btn pt-btn-primary pt-ticket-submit', onClick: onSubmit, title: submitReason || undefined,
+                disabled: busy || submitReason !== '',
+              }, form.side === 'buy' ? '买入' : '卖出'),
+            ),
             h('div', { className: 'pt-ticket-meta' },
               h('span', { className: 'pt-note' },
                 form.side === 'sell'
                   ? `可用 ${money(account.cash)}${preview ? ` · 可卖 ${count(preview.availableQty)} ${preview.unit}` : ''}`
                   : `可用 ${money(account.cash)}${preview ? ` · 最多可买 ${maxBuy} ${preview.unit}` : ''}`,
               ),
+              submitHard ? h('span', { className: 'pt-block-hint' }, submitReason) : null,
             ),
             receipt ? h(ReceiptLine, { receipt }) : null,
           ),
