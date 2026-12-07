@@ -162,7 +162,7 @@
          label sitting a few px lower than the button captions beside it. Text
          children join the buttons on their centre line instead. */
       .pt-row > .pt-note, .pt-row > .pt-card-title, .pt-row > .pt-empty {
-        align-self:center; margin-bottom:0; line-height:1.2; }
+        align-self:center; margin-bottom:0; }
       .pt-field { display:flex; flex-direction:column; gap:3px; min-width:0; }
       .pt-field span { font-size:11px; color:var(--dsw-alias-label-secondary, #49525f); }
       .pt-input { width:100%; min-width:0; box-sizing:border-box; padding:5px 7px; font-size:12px;

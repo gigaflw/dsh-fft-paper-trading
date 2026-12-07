@@ -285,6 +285,7 @@
         if (/\d/.test(ch)) {
           const reel = document.createElement('span')
           reel.className = 'pt-reel'
+          reel.setAttribute('aria-hidden', 'true')
           const strip = document.createElement('span')
           strip.className = 'pt-strip'
           // 0–9 twice: one upward lap never runs out of cells.
@@ -303,6 +304,7 @@
         } else {
           const sep = document.createElement('span')
           sep.className = 'pt-reel-sep'
+          sep.setAttribute('aria-hidden', 'true')
           sep.textContent = ch
           node.append(sep)
         }
@@ -320,6 +322,11 @@
      */
     function rollTo(node, text) {
       if (node === null) return
+      // The OS motion preference wins: change the value without a roll.
+      if (prefersReducedMotion()) {
+        buildRoll(node, text)
+        return
+      }
       const digits = text.replace(/[^0-9]/g, '').length
       const reels = node.querySelectorAll('.pt-reel')
       if (reels.length !== digits) {
@@ -338,8 +345,12 @@
         strip.style.transform = `translateY(${-next * ROLL_CELL}em)`
         reel.dataset.digit = String(target)
         reel.dataset.pos = String(next % 10)
-        const settle = () => {
-          strip.removeEventListener('transitionend', settle)
+        // A newer roll supersedes the pending one; its stale settle would snap
+        // the strip back to an older position.
+        if (strip.__settle !== undefined) strip.removeEventListener('transitionend', strip.__settle)
+        strip.__settle = () => {
+          strip.removeEventListener('transitionend', strip.__settle)
+          strip.__settle = undefined
           if (next >= 10) {
             strip.style.transition = 'none'
             strip.style.transform = `translateY(${-(next - 10) * ROLL_CELL}em)`
@@ -347,7 +358,7 @@
             strip.style.transition = ''
           }
         }
-        strip.addEventListener('transitionend', settle)
+        strip.addEventListener('transitionend', strip.__settle)
       }
     }
 
@@ -370,7 +381,8 @@
         shown.current = text
         rollTo(ref.current, text)
       }, [text])
-      return h('span', { ref, className: 'pt-roll' })
+      // The reel holds all ten numerals; the label is what assistive tech reads.
+      return h('span', { ref, className: 'pt-roll', 'aria-label': text })
     }
 
     /**

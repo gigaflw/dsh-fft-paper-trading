@@ -242,6 +242,12 @@
         // whatever the reader had loaded when it has no holdings.
         if (symbolAccount.current !== currentAccountId) {
           symbolAccount.current = currentAccountId
+          // A default-filled symbol belonged to the previous account; one the
+          // reader typed survives the switch.
+          if (!symbolTouched.current && String(formSymbol.current).trim() !== '') {
+            formSymbol.current = ''
+            setForm(prev => ({ ...prev, symbol: '' }))
+          }
           symbolTouched.current = false
           defaultSymbolApplied.current = false
         }
