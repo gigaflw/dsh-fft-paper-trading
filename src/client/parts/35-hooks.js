@@ -244,6 +244,10 @@
       const latest = useRef({ onClear })
       useEffect(() => { latest.current = { onClear } })
 
+      // The registry remembers the selection; this mirror is only a fallback for
+      // installs that upgraded from a localStorage-only panel.
+      const rememberedId = useRef('')
+
       /** The registry is metadata only: a failure leaves the panel on default. */
       const loadAccounts = useCallback(async () => {
         try {
@@ -256,10 +260,12 @@
           setArchived(view.accounts.filter(item => item.archived === true))
           if (typeof view.tickMs === 'number' && view.tickMs > 0) setTickMs(view.tickMs)
           latest.current.onClear('account')
+          const remembered = view.currentIds?.stock ?? readCurrentAccount()
+          rememberedId.current = remembered
           setCurrentAccountId(previous => {
             if (previous !== null && visible.some(item => item.id === previous)) return previous
-            const remembered = visible.find(item => item.id === readCurrentAccount())
-            return remembered === undefined ? view.defaultIds.stock : remembered.id
+            const hit = visible.find(item => item.id === remembered)
+            return hit === undefined ? view.defaultIds.stock : hit.id
           })
         } catch {
           // Keep whatever is selected; the default account still answers.
@@ -276,6 +282,12 @@
         if (currentAccountId === null) return
         scope.current = currentAccountId
         writeCurrentAccount(currentAccountId)
+        // Persist the pick beside the accounts: this panel's origin changes with
+        // the host's port, so a browser-side memory would not survive a restart.
+        if (currentAccountId !== rememberedId.current) {
+          rememberedId.current = currentAccountId
+          void request('accounts/select', { kind: 'stock', id: currentAccountId }).catch(() => undefined)
+        }
         clearView()
         void loadAll()
         if (tab === 'review') void loadReviewDetail()

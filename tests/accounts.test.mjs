@@ -452,6 +452,40 @@ test('host: one route serves every account by id or name', async () => {
   })
 })
 
+test('host: the registry remembers which account the panel reopened on', async () => {
+  await withHome('select', async home => {
+    const { ctx, call, dispose } = createContext()
+    apply(ctx)
+    try {
+      // A fresh install remembers nothing: the panel falls back to the default.
+      assert.deepEqual((await call('accounts/list')).value.currentIds, {})
+      const created = await call('accounts/create', { name: 'SAA-v3 实盘验证', initialCash: 1_000_000 })
+      const id = created.value.id
+      const picked = await call('accounts/select', { kind: 'stock', id })
+      assert.equal(picked.ok, true)
+      assert.equal(picked.value.id, id)
+      // The panel reads this back on its next mount; it lives beside the
+      // accounts because the host's browser origin changes every launch.
+      assert.equal((await call('accounts/list')).value.currentIds.stock, id)
+      // A name resolves like everywhere else, and the choice is on disk.
+      await call('accounts/select', { kind: 'stock', id: '默认账户' })
+      const file = JSON.parse(await readFile(join(home, 'paper-trading', 'accounts.json'), 'utf8'))
+      assert.equal(file.currentIds.stock, 'default')
+      // Remembering a stock account as the futures plane is a caller bug.
+      const wrongPlane = await call('accounts/select', { kind: 'futures', id })
+      assert.equal(wrongPlane.ok, false)
+      assert.match(wrongPlane.error.message, /不是期货账户/)
+      const unknown = await call('accounts/select', { kind: 'stock', id: '没有这个账户' })
+      assert.equal(unknown.ok, false)
+      assert.equal(unknown.error.code, 'ACCOUNT_NOT_FOUND')
+      // Bookkeeping only: the remembered id never redirects a request.
+      assert.equal((await call('account/get')).value.accountId, 'default')
+    } finally {
+      await dispose()
+    }
+  })
+})
+
 test('tools: the paper_stock_* tools take an account argument instead of a binding', async () => {
   await withHome('tools', async () => {
     const { ctx, tools, call, dispose } = createContext()

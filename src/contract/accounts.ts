@@ -83,5 +83,13 @@ export interface AccountsView {
   accounts: AccountMeta[]
   /** Default account id per kind, e.g. `{ stock: 'default', futures: 'futures' }`. */
   defaultIds: Record<AccountKind, string>
+  /**
+   * The account the human looked at last, per kind, as recorded by
+   * `accounts/select`. It lives beside the accounts instead of in the browser,
+   * because a desktop host serves each run from a fresh origin (and therefore a
+   * fresh localStorage) — the panel would otherwise reopen on the default
+   * account every launch.
+   */
+  currentIds: Partial<Record<AccountKind, string>>
   tickMs: number
 }

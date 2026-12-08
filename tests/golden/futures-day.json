@@ -578,7 +578,8 @@
             "archived": false,
             "locked": false
           }
-        ]
+        ],
+        "currentIds": {}
       },
       "futures": [
         {

@@ -293,6 +293,7 @@
             "stock": "default",
             "futures": "futures"
           },
+          "currentIds": {},
           "tickMs": 5000
         }
       }
@@ -573,7 +574,8 @@
             "locked": false,
             "initialCashCents": 20000000
           }
-        ]
+        ],
+        "currentIds": {}
       },
       "default": [
         {

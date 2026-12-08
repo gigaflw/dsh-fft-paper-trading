@@ -837,7 +837,8 @@
             "archived": false,
             "locked": false
           }
-        ]
+        ],
+        "currentIds": {}
       },
       "default": [
         {

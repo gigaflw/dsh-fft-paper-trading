@@ -495,6 +495,15 @@ test('browser bundle: the account scope survives re-renders', () => {
   assert.ok(!/\}, \[onClear\]\)/.test(source), 'loadAccounts must not depend on an inline callback')
 })
 
+test('browser bundle: the panel remembers its account beside the accounts', () => {
+  // A desktop host serves each run from a fresh origin, so localStorage alone
+  // would reopen the panel on the default account every launch.
+  assert.match(source, /view\.currentIds\?\.stock \?\? readCurrentAccount\(\)/)
+  assert.match(source, /request\('accounts\/select', \{ kind: 'stock', id: currentAccountId \}\)/)
+  // The stored id is compared, not re-sent: opening the panel must not write.
+  assert.match(source, /if \(currentAccountId !== rememberedId\.current\) \{/)
+})
+
 test('browser bundle: restoring an archived account needs its own click', () => {
   assert.match(source, /className: 'pt-account-restore'/)
   assert.match(source, /\.pt-account-restore \{/)

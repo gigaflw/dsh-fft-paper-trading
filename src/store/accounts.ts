@@ -39,6 +39,11 @@ interface AccountsFile {
   updatedAt: string
   tickMs: number
   accounts: AccountMeta[]
+  /**
+   * Last account the human picked, per kind. Panel bookkeeping, not account
+   * data: it never decides which ledger a request reaches.
+   */
+  currentIds: Partial<Record<AccountKind, string>>
 }
 
 export interface AccountRegistryOptions {
@@ -124,6 +129,7 @@ export class AccountRegistry {
       updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : this.now().toISOString(),
       tickMs: clampInt(input.tickMs, this.options.limits?.tickMs?.min ?? MIN_TICK_MS, this.options.limits?.tickMs?.max ?? MAX_TICK_MS, DEFAULT_TICK_MS),
       accounts,
+      currentIds: normaliseCurrentIds(input.currentIds),
     }
   }
 
@@ -204,8 +210,26 @@ export class AccountRegistry {
     return {
       accounts: accounts.map(meta => ({ ...meta })),
       defaultIds: { stock: DEFAULT_ACCOUNT_ID, futures: FUTURES_ACCOUNT_ID },
+      currentIds: { ...state.currentIds },
       tickMs: state.tickMs,
     }
+  }
+
+  /**
+   * Remember the account the human last looked at, so the panel reopens there.
+   *
+   * Panel bookkeeping only: it never decides which ledger a request reaches, and
+   * a stale id is harmless because a caller still names its account explicitly.
+   */
+  async select(kind: AccountKind, reference: string): Promise<AccountMeta> {
+    const meta = await this.resolve(reference, kind)
+    if (meta.kind !== kind) {
+      throw new PaperError('INVALID_ARGUMENT', `账户「${meta.name}」不是${kind === 'stock' ? '股票' : '期货'}账户`)
+    }
+    await this.mutate(state => {
+      state.currentIds = { ...state.currentIds, [kind]: meta.id }
+    })
+    return { ...meta }
   }
 
   /** Post-load lock flag; the service guard must not go stale on a copy. */
@@ -372,6 +396,23 @@ function normaliseMeta(raw: unknown): AccountMeta | undefined {
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+/**
+ * Read the remembered selection defensively.
+ *
+ * Ids are kept even when no account carries them: `discover()` registers ledger
+ * directories after this runs, and a directory that comes back should keep the
+ * panel's memory. The panel ignores an id it cannot see, so a stale one is inert.
+ */
+function normaliseCurrentIds(raw: unknown): Partial<Record<AccountKind, string>> {
+  const input = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+  const result: Partial<Record<AccountKind, string>> = {}
+  for (const kind of ['stock', 'futures'] as const) {
+    const id = input[kind]
+    if (typeof id === 'string' && id !== '') result[kind] = id
+  }
+  return result
 }
 
 /** Default starting cash for a brand-new account when the caller names no amount. */

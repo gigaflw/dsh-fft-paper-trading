@@ -3,8 +3,9 @@
  *
  * Account administration is deliberately kept out of {@link createPaperRpcHandler}:
  * that handler owns trading and never touches the registry file, while these
- * endpoints only edit metadata (create / rename / archive / lock). Both are mounted
- * on the same route, so the browser half still has one door.
+ * endpoints only edit metadata (create / rename / archive / lock) and the
+ * panel's remembered selection. Both are mounted on the same route, so the
+ * browser half still has one door.
  *
  * There is no session endpoint on purpose: this plugin knows nothing about
  * sessions, and every caller addresses an account by id or display name.
@@ -66,6 +67,8 @@ export function createAccountsRpcHandler(registry: AccountRegistry): PaperRpcHan
           return ok(await registry.archive(text(input.id, 'id')))
         case 'accounts/unarchive':
           return ok(await registry.unarchive(text(input.id, 'id')))
+        case 'accounts/select':
+          return ok(await registry.select(kindOf(input.kind) ?? 'stock', text(input.id, 'id')))
         case 'accounts/lock':
           return ok(await registry.lock(text(input.id, 'id')))
         case 'accounts/unlock':
