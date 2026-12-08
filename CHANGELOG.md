@@ -4,6 +4,24 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.12.0] - 2026-12-08
+
+账户面板不再串账：顶栏选中的账户与持仓、资金显示的是同一本账；面板重启后停在上次看的账户；归档账户的恢复变成一次明确操作。下单卡的默认标的也只在选中账户的账本到手后才选。本版同时是 0.10.0 / 0.10.1 / 0.11.0 三个只在仓内推进的版本首次对外发布，它们的内容一并包含在这里。
+
+### Added
+
+- 面板记住上次看的账户：选择存进账户注册表（`accounts/select`），桌面宿主每次启动换端口、浏览器 localStorage 清空，面板仍停在同一本账。
+
+### Changed
+
+- 归档账户的恢复不再点行即生效：账户菜单里归档行只显示名称和一个「恢复」按钮，恢复后不改变当前选中的账户。
+
+### Fixed
+
+- 修复顶栏显示一个账户、持仓与资金却来自默认账户的问题：账户相关请求不会再因为一次重渲染而丢掉账户作用域。
+- 切换账户后下单卡载入的是当前账户持仓市值最大的标的，不再是上一个账户的。
+- 删掉持仓/挂单卡头多余的说明文字，把按钮还给那一行。
+
 ## [0.11.0] - 2026-12-07
 
 持仓与挂单可以补全标的名称：名称改由宿主侧的标的目录统一解析并按需缓存，缺名时可一键补全；下单预览同时显示涨跌停区间，ST 股按真实带宽校验。
@@ -426,6 +444,8 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.3.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/gigaflw/dsh-fft-paper-trading/releases/tag/v0.1.0
+[0.12.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.8.1...v0.9.0
