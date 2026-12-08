@@ -261,6 +261,10 @@
         }
         if (defaultSymbolApplied.current) return
         if (symbolTouched.current) return
+        // Right after a switch the book still belongs to the account we left;
+        // picking from it would lock that account's biggest holding in as this
+        // one's default and never correct itself once the real data lands.
+        if (account.accountId !== undefined && currentAccountId !== null && account.accountId !== currentAccountId) return
         const picked = biggestHolding(account.positions ?? [])
         // The first account read may still be carrying no positions; only lock
         // the default in once there is something to pick.

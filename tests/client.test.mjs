@@ -515,3 +515,10 @@ test('browser bundle: restoring an archived account needs its own click', () => 
   // Restoring leaves the selection where the human put it.
   assert.match(source, /已恢复归档「\$\{meta\.name\}」：已回到账户列表/)
 })
+
+test('browser bundle: the ticket default waits for the selected account', () => {
+  // A switch keeps the previous book in state for a moment; picking its biggest
+  // holding would stick as the new account's default symbol.
+  assert.match(source, /account\.accountId !== currentAccountId\) return/)
+  assert.match(source, /if \(account\.accountId !== undefined && currentAccountId !== null/)
+})
