@@ -235,6 +235,15 @@
         return () => { alive.current = false }
       }, [])
 
+      // The caller's callbacks are inline arrows in the dashboard, so their
+      // identity changes on every render. Reading them through a ref keeps
+      // `loadAccounts` stable: an unstable one re-runs the mount effect, whose
+      // cleanup clears `scope.current` — and every later request would then
+      // fall back to the default account behind a header that still names the
+      // selected one.
+      const latest = useRef({ onClear })
+      useEffect(() => { latest.current = { onClear } })
+
       /** The registry is metadata only: a failure leaves the panel on default. */
       const loadAccounts = useCallback(async () => {
         try {
@@ -246,7 +255,7 @@
           setAccounts(visible)
           setArchived(view.accounts.filter(item => item.archived === true))
           if (typeof view.tickMs === 'number' && view.tickMs > 0) setTickMs(view.tickMs)
-          onClear('account')
+          latest.current.onClear('account')
           setCurrentAccountId(previous => {
             if (previous !== null && visible.some(item => item.id === previous)) return previous
             const remembered = visible.find(item => item.id === readCurrentAccount())
@@ -255,7 +264,7 @@
         } catch {
           // Keep whatever is selected; the default account still answers.
         }
-      }, [onClear])
+      }, [])
 
       const stockAccounts = useMemo(() => accounts ?? [], [accounts])
       const currentAccount = useMemo(
@@ -278,8 +287,12 @@
 
       useEffect(() => {
         void loadAccounts()
-        return () => { scope.current = null }
       }, [loadAccounts])
+
+      // The scope ref belongs to this mount: clear it when the panel goes away,
+      // not whenever an effect is re-run, so a re-render cannot unaddress the
+      // account-scoped requests that follow.
+      useEffect(() => () => { scope.current = null }, [scope])
 
       /** Create/rename go through the registry, then re-read it. */
       const submitAccountEditor = useCallback(async values => {
