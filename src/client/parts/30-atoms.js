@@ -559,14 +559,17 @@
             ))) : null,
           accounts.length > 1 ? h('div', { className: 'pt-account-sep' }) : null,
           archived.length > 0 ? h('div', { className: 'pt-account-sep' }) : null,
+          /* Archived rows are inert: restoring is a state change, so only the
+             explicit button does it — a stray click while picking must not
+             resurrect an account and move the panel. */
           archived.length > 0 ? h('div', { className: 'pt-account-list' }, archived.map(meta =>
-            h('button', {
-              key: meta.id, role: 'menuitem', className: 'pt-account-item', 'data-archived': 'true', title: '点按恢复归档',
-              style: { opacity: 0.7 },
-              onClick: () => { setOpen(false); onRestoreArchived(meta.id) },
-            },
-              h('span', null, meta.name),
-              h('span', { className: 'pt-account-item-note' }, '已归档 · 点按恢复'),
+            h('div', { key: meta.id, className: 'pt-account-row', 'data-archived': 'true' },
+              h('span', { className: 'pt-account-row-name' }, meta.name),
+              h('button', {
+                className: 'pt-account-restore', disabled: busy,
+                title: `恢复归档「${meta.name}」`,
+                onClick: () => onRestoreArchived(meta.id),
+              }, '恢复'),
             ))) : null,
           archived.length > 0 ? h('div', { className: 'pt-account-sep' }) : null,
           h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onCreate() } }, '＋ 新建账户'),

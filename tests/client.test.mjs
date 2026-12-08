@@ -481,3 +481,28 @@ test('browser bundle: every banner error names its owner', () => {
   assert.match(source, /className: 'pt-error-close'/)
   assert.match(source, /pt-notice/)
 })
+
+test('browser bundle: the account scope survives re-renders', () => {
+  // The dashboard passes inline arrows, so a dependency list containing one of
+  // them re-runs the mount effect on every render. Its cleanup used to clear
+  // `scope.current`, after which every account-scoped request went out without
+  // an account and the server answered for the default one — the header kept
+  // naming the selected account while the book belonged to another.
+  assert.match(source, /const latest = useRef\(\{ onClear \}\)/)
+  assert.match(source, /latest\.current\.onClear\('account'\)/)
+  assert.match(source, /\}, \[\]\)\n\n      const stockAccounts/)
+  assert.match(source, /useEffect\(\(\) => \(\) => \{ scope\.current = null \}, \[scope\]\)/)
+  assert.ok(!/\}, \[onClear\]\)/.test(source), 'loadAccounts must not depend on an inline callback')
+})
+
+test('browser bundle: restoring an archived account needs its own click', () => {
+  assert.match(source, /className: 'pt-account-restore'/)
+  assert.match(source, /\.pt-account-restore \{/)
+  assert.match(source, /className: 'pt-account-row'/)
+  // The archived row is a label again, not a menu item: a stray click while
+  // picking an account must not unarchive one and move the panel.
+  assert.ok(!source.includes("title: '点按恢复归档'"), 'the archived row must not restore on click')
+  assert.ok(!source.includes('已归档 · 点按恢复'), 'the archived row must not advertise a row click')
+  // Restoring leaves the selection where the human put it.
+  assert.match(source, /已恢复归档「\$\{meta\.name\}」：已回到账户列表/)
+})

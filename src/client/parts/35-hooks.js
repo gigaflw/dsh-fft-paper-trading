@@ -352,14 +352,13 @@
         }
       }, [currentAccount, loadAccounts, onNotes, setBusy, onError, setNotice])
 
-      /** Bring one archived account back: unlock-free, selection follows it. */
+      /** Bring one archived account back; the selection stays where the human is. */
       const restoreArchived = useCallback(async id => {
         setBusy(true)
         try {
           const meta = await request('accounts/unarchive', { id })
           await loadAccounts()
-          setNotice(`已恢复归档「${meta.name}」`)
-          setCurrentAccountId(meta.id)
+          setNotice(`已恢复归档「${meta.name}」：已回到账户列表`)
         } catch (cause) {
           onError(cause)
         } finally {

@@ -397,8 +397,16 @@
         padding:5px 7px; border-radius:var(--dsw-radius-xs,4px); cursor:pointer; font-size:12px; }
       .pt-account-item:hover { background:var(--dsw-alias-interactive-bg-hover,#eef1f5); }
       .pt-account-item[data-active="true"] { background:var(--pt-accent-soft); }
-      .pt-account-item-note { font-size:11px; color:var(--dsw-alias-label-secondary,#49525f);
-        max-width:210px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      /* Archived rows are read-only labels plus one explicit restore button. */
+      .pt-account-row { display:flex; align-items:center; justify-content:space-between; gap:8px;
+        padding:4px 7px; border-radius:var(--dsw-radius-xs,4px); font-size:12px;
+        color:var(--dsw-alias-label-secondary,#49525f); }
+      .pt-account-row-name { max-width:158px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .pt-account-restore { flex:0 0 auto; border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
+        background:none; color:inherit; font-family:inherit; font-size:11px; padding:1px 7px;
+        border-radius:var(--dsw-radius-xs,4px); cursor:pointer; }
+      .pt-account-restore:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover,#eef1f5); }
+      .pt-account-restore:disabled { opacity:.5; cursor:default; }
       .pt-account-sep { height:0.5px; margin:5px 4px; background:var(--dsw-alias-border-l4, rgba(45,49,66,.12)); }
       .pt-account-action { display:block; width:100%; text-align:left; border:0; background:none; color:inherit;
         font-family:inherit; font-size:12px; padding:5px 7px; border-radius:var(--dsw-radius-xs,4px); cursor:pointer; }
