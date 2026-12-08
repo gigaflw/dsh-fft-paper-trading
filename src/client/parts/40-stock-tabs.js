@@ -159,15 +159,13 @@
             h('button', { 'data-active': showPositions, onClick: () => setBook('positions') }, `持仓 ${positions.length}`),
             h('button', { 'data-active': !showPositions, onClick: () => setBook('orders') }, `挂单 ${pending.length}`),
           ),
-          h('div', { className: 'pt-row' },
-            needsNames
-              ? h('button', {
+          needsNames
+            ? h('div', { className: 'pt-row' },
+              h('button', {
                 className: 'pt-btn', disabled: fillingNames === true,
                 onClick: () => { void onFillNames() },
-              }, fillingNames ? '补全中…' : '补全名称')
-              : null,
-            h('div', { className: 'pt-note' }, showPositions ? '成交后自动更新' : '未成交委托，可随时撤单'),
-          ),
+              }, fillingNames ? '补全中…' : '补全名称'))
+            : null,
         ),
         h('div', { className: 'pt-book-scroll' },
           showPositions
