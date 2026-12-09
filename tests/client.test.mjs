@@ -370,7 +370,7 @@ test('browser bundle: a manual name fill is offered only when a name is missing'
 })
 
 test('browser bundle: the header carries the FTShare brand entry', () => {
-  assert.ok(source.includes("const BRAND_LANDING_URL = 'https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
+  assert.ok(source.includes("const BRAND_LANDING_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
   assert.ok(source.includes("const BRAND_IDLE_COPY = '即刻体验 FtShare'"))
   assert.ok(source.includes("const BRAND_APPLY_COPY = '申请 FtShare Key'"))
   assert.ok(source.includes("const BRAND_HOVER_COPY = '有智能的金融数据'"))

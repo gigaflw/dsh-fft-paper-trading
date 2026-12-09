@@ -16,7 +16,7 @@
      * it. `aria-label` pins the accessible name to the CTA copy: the visible
      * label changes, and a screen reader must not announce the slogan instead.
      */
-    const BRAND_LANDING_URL = 'https://ftai.chat/ftshare?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
+    const BRAND_LANDING_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
     const BRAND_IDLE_COPY = '即刻体验 FtShare'
     const BRAND_APPLY_COPY = '申请 FtShare Key'
     const BRAND_HOVER_COPY = '有智能的金融数据'
