@@ -4,6 +4,14 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.12.1] - 2026-12-09
+
+面板右上角的 FtShare 入口与 README 里的申请地址改到新官网首页，渠道参数保持不变。
+
+### Fixed
+
+- 右上角的 FtShare 入口、README 的申请地址改到新官网首页。
+
 ## [0.12.0] - 2026-12-08
 
 账户面板不再串账：顶栏选中的账户与持仓、资金显示的是同一本账；面板重启后停在上次看的账户；归档账户的恢复变成一次明确操作。下单卡的默认标的也只在选中账户的账本到手后才选。本版同时是 0.10.0 / 0.10.1 / 0.11.0 三个只在仓内推进的版本首次对外发布，它们的内容一并包含在这里。
@@ -449,3 +457,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.10.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.8.1...v0.9.0
+[0.12.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.0...v0.12.1
