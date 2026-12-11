@@ -18,7 +18,7 @@
      */
     const BRAND_LANDING_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
     const BRAND_IDLE_COPY = '即刻体验 FtShare'
-    const BRAND_APPLY_COPY = '申请 FtShare Key'
+    const BRAND_APPLY_COPY = '获取 FtShare Key'
     const BRAND_HOVER_COPY = '有智能的金融数据'
     /** States where the entry is the place to get a key, so the label says so. */
     const BRAND_APPLY_STATES = new Set(['free', 'invalid'])
@@ -55,7 +55,7 @@
      *
      * The idle label follows the data-source state: while no key is configured
      * (or the stored one is unusable) the entry is the way to get one, so it
-     * reads 申请 FtShare Key; otherwise it stays the brand CTA. Both labels
+     * reads 获取 FtShare Key; otherwise it stays the brand CTA. Both labels
      * share one grid cell, so the wider slogan fixes the width either way.
      */
     function BrandPill({ state }) {

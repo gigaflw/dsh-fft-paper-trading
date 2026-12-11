@@ -266,7 +266,7 @@
       // The anonymous channel answers 401 for paid interfaces too, so a keyless
       // reader must not be told their key is broken.
       if (reason === 'invalid-key' && state === 'free') {
-        return `未配置 Key 时匿名通道不放行实时接口；申请 FtShare Key 后到 ${KEY_SETTINGS} 填入。`
+        return `未配置 Key 时匿名通道不放行实时接口；获取 FtShare Key 后到 ${KEY_SETTINGS} 填入。`
       }
       switch (reason) {
         case 'quota':
