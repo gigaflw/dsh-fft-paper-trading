@@ -4,6 +4,14 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.12.2] - 2026-12-13
+
+面板右上角的 FtShare 入口文案改为「获取 FtShare Key」，与设置页保持一致。
+
+### Changed
+
+- 右上角按钮文案改为「获取 FtShare Key」。
+
 ## [0.12.1] - 2026-12-09
 
 面板右上角的 FtShare 入口与 README 里的申请地址改到新官网首页，渠道参数保持不变。
