@@ -64,8 +64,8 @@
     "golden:update": "GOLDEN_UPDATE=1 node --test tests/golden.test.mjs"
   },
   "dependencies": {
-    "@dsh-ft/dsh-fft-settings": "^0.7.3",
-    "@dsh-ft/dsh-fft-ftshare": "^0.4.4",
+    "@dsh-ft/dsh-fft-settings": ">=0.8.1",
+    "@dsh-ft/dsh-fft-ftshare": ">=0.4.9",
     "@ftshare-lab/dsh-kline": ">=0.6.11"
   },
   "peerDependencies": {
