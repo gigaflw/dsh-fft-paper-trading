@@ -4,6 +4,14 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.12.3] - 2026-12-14
+
+共享底座改为下界消费：安装时带上已迁到新网关的 settings 0.8.1 与 ftshare 0.4.9，不再被 `^0.7.3` 钉在仍然请求旧网关的旧版设置页上。
+
+### Changed
+
+- `@dsh-ft/dsh-fft-settings` 声明改为 `>=0.8.1`，`@dsh-ft/dsh-fft-ftshare` 改为 `>=0.4.9`。
+
 ## [0.12.2] - 2026-12-13
 
 面板右上角的 FtShare 入口文案改为「获取 FtShare Key」，与设置页保持一致。
