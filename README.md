@@ -23,7 +23,7 @@
 
 有问题、想提需求，或想第一时间知道新版，扫码进群（二维码随群更新，失效时请在 issue 里说一声）：
 
-<img src="https://raw.githubusercontent.com/FTShare-Lab/dsh-plugin-fft-bundle/dev/assets/community-wechat-20261202.png" width="200" alt="扫码进群反馈需求">
+<img src="https://raw.githubusercontent.com/FTShare-Lab/dsh-plugin-fft-bundle/dev/assets/community-wechat-20261214.png" width="200" alt="扫码进群反馈需求">
 
 ## 功能
 
