@@ -28,11 +28,6 @@ function nonNegative(value: unknown, fallback: number): number {
   return parsed >= 0 ? parsed : fallback
 }
 
-function positive(value: unknown, fallback: number): number {
-  const parsed = finite(value, Number.NaN)
-  return parsed > 0 ? parsed : fallback
-}
-
 /**
  * Merge persisted settings over the defaults. A hand-edited or legacy ledger
  * must never install a partial settings object: `undefined × price` would make
@@ -44,8 +39,8 @@ export function normalizeFuturesSettings(persisted: unknown): FuturesSettings {
     initialCashCents: Math.round(nonNegative(input.initialCashCents, DEFAULT_FUTURES_SETTINGS.initialCashCents)),
     marginUplift: nonNegative(input.marginUplift, DEFAULT_FUTURES_SETTINGS.marginUplift),
     feeMultiplier: nonNegative(input.feeMultiplier, DEFAULT_FUTURES_SETTINGS.feeMultiplier),
-    warnRiskRatio: positive(input.warnRiskRatio, DEFAULT_FUTURES_SETTINGS.warnRiskRatio),
-    liquidateRiskRatio: positive(input.liquidateRiskRatio, DEFAULT_FUTURES_SETTINGS.liquidateRiskRatio),
+    warnRiskRatio: nonNegative(input.warnRiskRatio, DEFAULT_FUTURES_SETTINGS.warnRiskRatio),
+    liquidateRiskRatio: nonNegative(input.liquidateRiskRatio, DEFAULT_FUTURES_SETTINGS.liquidateRiskRatio),
     closeBeforeDeListDays: Math.round(nonNegative(input.closeBeforeDeListDays, DEFAULT_FUTURES_SETTINGS.closeBeforeDeListDays)),
     defaultFeePerLotCents: Math.round(nonNegative(input.defaultFeePerLotCents, DEFAULT_FUTURES_SETTINGS.defaultFeePerLotCents)),
   }
@@ -171,6 +166,12 @@ export function applyEvent(state: FuturesAccountState, event: FuturesLedgerEvent
       openState(state, settings, initialCashCents, tradeDate)
       state.ledgerVersion = FUTURES_LEDGER_VERSION
       if (state.createdAt === '') state.createdAt = event.ts
+      break
+    }
+    case 'account.settings': {
+      // Replay in order so later margin/fee calculations see the rules they ran
+      // with; a settings edit must not rewrite history.
+      state.settings = normalizeFuturesSettings(event.payload.settings)
       break
     }
     case 'order.submitted': {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_SETTINGS } from '../lib/contract.js'
+import { DEFAULT_SETTINGS, PAPER_LEDGER_VERSION } from '../lib/contract.js'
 import { dividendCents, distributionPerShare, interestCents } from '../lib/core/income.js'
 import { migrateLedger } from '../lib/core/migrations.js'
 import { replay } from '../lib/core/replay.js'
@@ -13,7 +13,7 @@ function opened(seq, tradeDate) {
     id: `evt-${seq}`,
     ts: `${tradeDate}T02:00:00.000Z`,
     type: 'account.opened',
-    payload: { accountId: 'default', settings, initialCashCents: settings.initialCashCents, tradeDate, ledgerVersion: 5 },
+    payload: { accountId: 'default', settings, initialCashCents: settings.initialCashCents, tradeDate, ledgerVersion: PAPER_LEDGER_VERSION },
   }
 }
 
@@ -79,7 +79,7 @@ test('ledger: a dividend is income, not a cash flow, and the identity still hold
   assert.equal(state.income[1].kind, 'interest')
 })
 
-test('migrations: v4 becomes v5, events untouched', () => {
+test('migrations: v4 becomes the current version, events untouched', () => {
   const v4 = [
     {
       seq: 1,
@@ -99,8 +99,8 @@ test('migrations: v4 becomes v5, events untouched', () => {
   const result = migrateLedger(v4)
   assert.ok(result !== undefined)
   assert.equal(result.from, 4)
-  assert.equal(result.to, 5)
-  assert.equal(result.events[0].payload.ledgerVersion, 5)
+  assert.equal(result.to, PAPER_LEDGER_VERSION)
+  assert.equal(result.events[0].payload.ledgerVersion, PAPER_LEDGER_VERSION)
   assert.deepEqual(result.events[1], v4[1])
   assert.equal(migrateLedger(result.events), undefined, 'a current ledger needs no migration')
 })

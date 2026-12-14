@@ -8,6 +8,9 @@
  * window.fetch 指向本页内的假后端，然后按用户路径点按钮、断言 DOM。
  * 覆盖：股票面板、批量导入→预览→下单、期货账户切换→搜合约→预览→开仓。
  *
+ * 验收截图（只挂设置分区，套自定义深青主题，输出禁用/启用两张股票卡）：
+ *   SETTINGS_SHOT_DIR=/abs/dir SETTINGS_SHOT_PREFIX=after node tests/e2e/ui-panel.mjs
+ *
  * 前置：`pnpm build`（本脚本直接读 lib/client.js）；react-dom UMD 需要可寻址。
  * 本机一次性准备：
  *   mkdir -p build/ui-deps && (cd build/ui-deps && npm i react@18.3.1 react-dom@18.3.1)
@@ -149,6 +152,85 @@ try {
   }
 
   await waitFor(() => evaluate('window.__ready === true'))
+  if (process.env.SETTINGS_SHOT_DIR) {
+    // Acceptance screenshots for the settings section under a custom dark
+    // theme. The page still uses the real client bundle and the fake RPC.
+    const dir = process.env.SETTINGS_SHOT_DIR
+    const prefix = process.env.SETTINGS_SHOT_PREFIX ?? 'before'
+    mkdirSync(dir, { recursive: true })
+    await evaluate(`(async () => {
+      document.getElementById('root').style.display = 'none'
+      document.body.style.margin = '0'
+      document.body.style.background = '#214f4a'
+      const wrap = document.createElement('div')
+      wrap.id = 'settings-shot'
+      wrap.style.cssText = 'box-sizing:border-box;padding:22px;width:780px;background:#214f4a;'
+      const tokens = {
+        '--dsw-alias-bg-base': '#214f4a',
+        '--dsw-alias-bg-layer-1': '#255752',
+        '--dsw-alias-bg-layer-2': '#2b615c',
+        '--dsw-alias-bg-layer-3': '#326a65',
+        '--dsw-alias-label-primary': '#e6f1ee',
+        '--dsw-alias-label-secondary': '#b2c8c4',
+        '--dsw-alias-label-tertiary': '#8aa5a1',
+        '--dsw-alias-border-l2': 'rgba(230,241,238,.16)',
+        '--dsw-alias-border-l4': 'rgba(230,241,238,.28)',
+        '--dsw-alias-settings-card-fill': '#2b615c',
+        '--dsw-alias-settings-card-stroke': 'rgba(230,241,238,.28)',
+        '--dsw-alias-state-error-primary': '#ffb4a6',
+        '--dsw-alias-state-success-primary': '#9fe0bd',
+        '--dsw-alias-state-warning-primary': '#ffd28a',
+        '--dsw-alias-state-business-primary': '#ffd28a',
+        '--dsw-alias-button-primary-dimmed': '#2f6763',
+        '--dsw-alias-label-primary-dimmed': '#cfe3df',
+        '--ft-accent-warm': '#cf5623',
+        '--ft-accent-warm-hover': '#b8481b',
+        '--ft-accent-warm-ink': '#ffffff',
+        '--ft-accent-warm-soft': '#fbeee8',
+      }
+      for (const [name, value] of Object.entries(tokens)) wrap.style.setProperty(name, value)
+      wrap.style.colorScheme = 'dark'
+      const host = document.createElement('div')
+      host.style.width = '736px'
+      wrap.appendChild(host)
+      document.body.appendChild(wrap)
+      const registration = window.__registrations.find(item => item.options.name === 'settings.section')
+      if (!registration) throw new Error('settings.section registration missing')
+      window.__settingsShotRoot = ReactDOM.createRoot(host)
+      window.__settingsShotRoot.render(React.createElement(registration.component, {}))
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      for (let i = 0; i < 120; i += 1) {
+        if (document.querySelectorAll('.pst-card').length >= 2 && document.querySelector('.pst-card input.pst-input')) break
+        await wait(25)
+      }
+      return true
+    })()`)
+    const clipOfStockCard = async () => evaluate(`(() => {
+      const card = [...document.querySelectorAll('.pst-card')].find(item => item.textContent.includes('股票账户'))
+      if (!card) return null
+      const rect = card.getBoundingClientRect()
+      return { x: Math.floor(rect.x), y: Math.floor(rect.y), width: Math.ceil(rect.width), height: Math.ceil(rect.height) }
+    })()`)
+    const capture = async (name, clip) => {
+      const result = await send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } })
+      writeFileSync(join(dir, name), Buffer.from(result.result.data, 'base64'))
+    }
+    let clip = await clipOfStockCard()
+    if (!clip) throw new Error('stock settings card did not render')
+    await capture(`${prefix}-disabled.png`, clip)
+    await evaluate(`(async () => {
+      const card = [...document.querySelectorAll('.pst-card')].find(item => item.textContent.includes('股票账户'))
+      const input = card.querySelector('input.pst-input')
+      window.__e2e.setInput(input, '0.015')
+      await new Promise(resolve => setTimeout(resolve, 120))
+      return true
+    })()`)
+    clip = await clipOfStockCard()
+    await capture(`${prefix}-enabled.png`, clip)
+    console.log(`SETTINGS SHOTS ${dir} (${prefix})`)
+    try { await cleanup() } catch { /* the temp profile under build/ is disposable */ }
+    process.exit(0)
+  }
   assert('panel mounts', await evaluate("Boolean(document.querySelector('.pt-root'))"))
 
   // 1. 股票面板
@@ -623,6 +705,116 @@ try {
   assert('a flat account opens on the sample instrument', flatDefault.symbol === '600519.SH' && flatDefault.takeButton === true, JSON.stringify(flatDefault))
   const bannerDismiss = await scenario('banner-dismiss')
   assert('the error banner offers a close button that clears it', bannerDismiss.hasClose === true && typeof bannerDismiss.banner === 'string' && bannerDismiss.banner.includes('行情源') && bannerDismiss.after === null, JSON.stringify(bannerDismiss))
+
+  // Settings section: mounted outside the panel, on the same fake backend.
+  const settingsMounted = await evaluate(`(async () => {
+    window.localStorage.setItem('ft-paper-trading.current-account.v1', 'default')
+    const registration = window.__registrations.find(item => item.options.name === 'settings.section')
+    const icon = window.__registrations.find(item => item.options.name === 'settings.section.icon')
+    if (!registration) return { error: 'no settings.section registration' }
+    const host = document.createElement('div')
+    host.id = 'settings-root'
+    host.style.width = '720px'
+    document.body.appendChild(host)
+    window.__settingsRoot = ReactDOM.createRoot(host)
+    window.__settingsRoot.render(React.createElement(registration.component, {}))
+    await new Promise(resolve => setTimeout(resolve, 80))
+    return { id: registration.options.id, order: registration.options.order, icon: icon?.options.id ?? null, iconSame: icon?.component === window.__registrations.find(item => item.options.name === 'sidebar.panellist').component }
+  })()`)
+  assert('the settings section registers as paper-trading with the paper icon', settingsMounted.id === 'paper-trading' && settingsMounted.order === 130 && settingsMounted.icon === 'paper-trading' && settingsMounted.iconSame === true, JSON.stringify(settingsMounted))
+  await waitFor(() => evaluate("document.querySelectorAll('.pst-card').length >= 2 && document.querySelectorAll('.pst-card input.pst-input').length >= 7"))
+  const settingsInitial = await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.pst-card')]
+    const stock = cards.find(card => card.textContent.includes('股票账户'))
+    const futures = cards.find(card => card.textContent.includes('期货账户'))
+    const values = el => [...el.querySelectorAll('input.pst-input')].map(input => input.value)
+    return {
+      title: document.querySelector('.pst-title')?.textContent ?? '',
+      cards: cards.length,
+      stock: values(stock),
+      futures: values(futures),
+      example: document.querySelector('.pst-example')?.textContent ?? '',
+      scope: [...document.querySelectorAll('.pst-scope button')].map(button => button.textContent),
+    }
+  })()`)
+  assert('the settings section shows both account cards', settingsInitial.title === '模拟交易设置' && settingsInitial.cards === 2, JSON.stringify(settingsInitial))
+  assert('the stock card starts from the shipped defaults', settingsInitial.stock[0] === '0.025' && settingsInitial.stock[1] === '5', JSON.stringify(settingsInitial.stock))
+  assert('the fee example uses 1 万元 and both directions', settingsInitial.example.includes('1 万元') && settingsInitial.example.includes('买入') && settingsInitial.example.includes('卖出'), settingsInitial.example)
+  assert('the futures card shows its own six fields', settingsInitial.futures.length === 6, JSON.stringify(settingsInitial.futures))
+  const settingsSaved = await evaluate(`(async () => {
+    const card = [...document.querySelectorAll('.pst-card')].find(c => c.textContent.includes('股票账户'))
+    const input = card.querySelector('input.pst-input')
+    window.__e2e.setInput(input, '0.015')
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const save = [...card.querySelectorAll('button')].find(button => button.textContent.trim() === '保存')
+    const before = window.__calls.filter(call => call === 'settings/update').length
+    window.__e2e.click(save)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    return {
+      calls: window.__calls.filter(call => call === 'settings/update').length - before,
+      saved: card.textContent.includes('已保存'),
+      value: input.value,
+    }
+  })()`)
+  assert('saving the stock card posts settings/update once', settingsSaved.calls === 1 && settingsSaved.saved === true && settingsSaved.value === '0.015', JSON.stringify(settingsSaved))
+  const settingsValidation = await evaluate(`(async () => {
+    const card = [...document.querySelectorAll('.pst-card')].find(c => c.textContent.includes('股票账户'))
+    const input = card.querySelector('input.pst-input')
+    window.__e2e.setInput(input, '5')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const save = [...card.querySelectorAll('button')].find(button => button.textContent.trim() === '保存')
+    const rejected = { err: card.querySelector('.pst-err')?.textContent ?? '', disabled: save.disabled }
+    window.__e2e.setInput(input, '0.015')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    return { ...rejected, cleared: card.querySelector('.pst-err') === null, restored: input.value }
+  })()`)
+  assert('an out-of-range commission is rejected inline', settingsValidation.err.includes('佣金率') && settingsValidation.disabled === true, JSON.stringify(settingsValidation))
+  assert('correcting the value clears the inline error', settingsValidation.cleared === true && settingsValidation.restored === '0.015', JSON.stringify(settingsValidation))
+  const settingsDefaults = await evaluate(`(async () => {
+    const tab = [...document.querySelectorAll('.pst-scope button')].find(button => button.textContent === '新账户默认')
+    window.__e2e.click(tab)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    await new Promise(resolve => {
+      const wait = () => {
+        if (document.querySelectorAll('.pst-card').length === 1 && document.querySelector('.pst-card input.pst-input')) resolve()
+        else setTimeout(wait, 20)
+      }
+      wait()
+    })
+    const cards = [...document.querySelectorAll('.pst-card')]
+    const card = cards[0]
+    const input = card?.querySelector('input.pst-input')
+    if (input) window.__e2e.setInput(input, '0.01')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const save = card ? [...card.querySelectorAll('button')].find(button => button.textContent.trim() === '保存') : null
+    const before = window.__calls.filter(call => call === 'settings/defaults/update').length
+    if (save) window.__e2e.click(save)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    return {
+      cards: cards.length,
+      futuresCard: document.querySelectorAll('.pst-card').length > 1,
+      title: card?.querySelector('.pst-card-title')?.textContent ?? '',
+      calls: window.__calls.filter(call => call === 'settings/defaults/update').length - before,
+    }
+  })()`)
+  assert('the defaults scope has one card and no futures card', settingsDefaults.cards === 1 && settingsDefaults.futuresCard === false && settingsDefaults.title === '新账户默认', JSON.stringify(settingsDefaults))
+  assert('saving the defaults card posts settings/defaults/update', settingsDefaults.calls === 1, JSON.stringify(settingsDefaults))
+  const settingsFutures = await evaluate(`(async () => {
+    const tab = [...document.querySelectorAll('.pst-scope button')].find(button => button.textContent === '账户设置')
+    window.__e2e.click(tab)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const card = [...document.querySelectorAll('.pst-card')].find(c => c.textContent.includes('期货账户'))
+    const input = card.querySelector('input.pst-input')
+    window.__e2e.setInput(input, '10')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const save = [...card.querySelectorAll('button')].find(button => button.textContent.trim() === '保存')
+    const before = window.__calls.filter(call => call === 'futures/settings/update').length
+    window.__e2e.click(save)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    return { calls: window.__calls.filter(call => call === 'futures/settings/update').length - before, saved: card.textContent.includes('已保存') }
+  })()`)
+  assert('saving the futures card posts futures/settings/update', settingsFutures.calls === 1 && settingsFutures.saved === true, JSON.stringify(settingsFutures))
+  await evaluate(`(() => { window.__settingsRoot.unmount(); document.getElementById('settings-root').remove() })()`)
 
   const layout = await evaluate('({ inner: window.innerWidth, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth })')
   assert('the page has no horizontal overflow', layout.doc <= layout.inner + 1, JSON.stringify(layout))

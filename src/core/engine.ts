@@ -66,6 +66,20 @@ export function resetAccount(
   return { events, state: working }
 }
 
+/**
+ * Replace the account's fee and rule settings.
+ *
+ * The change is a ledger event, not a mutation of the persisted file: replay
+ * must apply it in order so a later T+1 day or interest close uses the rules it
+ * actually ran with.
+ */
+export function updateSettings(state: AccountState, settings: PaperSettings, ts: string): EngineResult {
+  const working = clone(state)
+  const events: LedgerEvent[] = []
+  append(working, events, { type: 'account.settings', payload: { settings: normalizeSettings(settings) } }, ts)
+  return { events, state: working }
+}
+
 /** One fill takes the whole remaining quantity: M2 never partially fills. */
 export function fillQty(order: Order): number {
   const remaining = order.remainingQty

@@ -326,13 +326,13 @@
         "action": "list"
       },
       "result": {
-        "summary": "账本 <home>/paper-trading/default/events.jsonl（股票）\n账户正常\n当前版本 v5 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
+        "summary": "账本 <home>/paper-trading/default/events.jsonl（股票）\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
         "data": {
           "account": "stock",
           "accountId": "default",
           "path": "<home>/paper-trading/default/events.jsonl",
           "blocked": false,
-          "ledgerVersion": 5,
+          "ledgerVersion": 6,
           "snapshots": []
         }
       }
@@ -345,13 +345,13 @@
         "account": "工具账户"
       },
       "result": {
-        "summary": "账本 <home>/paper-trading/<id1>/events.jsonl（<id1>）\n账户正常\n当前版本 v5 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
+        "summary": "账本 <home>/paper-trading/<id1>/events.jsonl（<id1>）\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
         "data": {
           "account": "stock",
           "accountId": "<id1>",
           "path": "<home>/paper-trading/<id1>/events.jsonl",
           "blocked": false,
-          "ledgerVersion": 5,
+          "ledgerVersion": 6,
           "snapshots": []
         }
       }
@@ -572,7 +572,16 @@
             "createdAt": "<mtime>",
             "archived": false,
             "locked": false,
-            "initialCashCents": 20000000
+            "initialCashCents": 20000000,
+            "settings": {
+              "commissionRate": 0.00025,
+              "minCommissionCents": 500,
+              "stampDutyRate": 0.0005,
+              "transferFeeRate": 0.00001,
+              "enableT1": true,
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
+            }
           }
         ],
         "currentIds": {}
@@ -595,7 +604,7 @@
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 5
+            "ledgerVersion": 6
           }
         },
         {
@@ -727,7 +736,7 @@
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 1
+            "ledgerVersion": 2
           }
         },
         {

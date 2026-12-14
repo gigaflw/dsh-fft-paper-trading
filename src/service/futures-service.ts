@@ -26,6 +26,7 @@ import type {
   FuturesQuotesResult,
   FuturesReviewView,
   FuturesSettings,
+  FuturesSettingsPatch,
   FuturesTickView,
 } from '../futures-contract.js'
 import { DEFAULT_FUTURES_SETTINGS, FUTURES_ACCOUNT_ID } from '../futures-contract.js'
@@ -37,7 +38,7 @@ import type {
 import type { TradingCalendarPort } from '../data/trading-calendar-port.js'
 import { todayTradeDate } from '../core/calendar.js'
 import { emptyState, normalizeFuturesSettings } from '../core/futures/ledger.js'
-import { cancelOrder, closeDay, depositCash, openAccount, openDay, resetAccount, submit, tick as engineTick, withdrawCash } from '../core/futures/engine.js'
+import { cancelOrder, closeDay, depositCash, openAccount, openDay, resetAccount, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash } from '../core/futures/engine.js'
 import {
   daySessionsFor,
   isoAt,
@@ -275,6 +276,43 @@ export class FuturesService {
 
   async account(): Promise<ReturnType<typeof toAccountView>> {
     return this.viewOf(await this.sync())
+  }
+
+  /** Apply an editable settings patch; the starting cash and history stay put. */
+  async updateSettings(patch: FuturesSettingsPatch): Promise<FuturesSettings> {
+    return this.writeSettings(state => ({ ...state.settings, ...patch }))
+  }
+
+  /** Restore the shipped defaults, keeping the account's starting cash. */
+  async resetSettings(): Promise<FuturesSettings> {
+    return this.writeSettings(state => ({ ...DEFAULT_FUTURES_SETTINGS, initialCashCents: state.settings.initialCashCents }))
+  }
+
+  /**
+   * One write path for patching and resetting. The transaction re-reads the
+   * current state, so a settlement between sync and the write cannot resurrect
+   * the old parameters.
+   */
+  private async writeSettings(build: (state: FuturesAccountState) => FuturesSettings): Promise<FuturesSettings> {
+    this.assertUnlocked()
+    const state = await this.sync()
+    if (state.blocked) throw this.blocked(state)
+    const outcome = await this.options.repo.transact<{ blocked: boolean; invalid?: boolean }>(current => {
+      if (current.blocked) return { events: [], value: { blocked: true } }
+      // Normalise before comparing: a raw 0 must not pass the check and then
+      // become 0.8 inside the engine, leaving the stored pair inverted.
+      const next = normalizeFuturesSettings(build(current))
+      if (!(next.liquidateRiskRatio >= next.warnRiskRatio)) {
+        return { events: [], value: { blocked: false, invalid: true } }
+      }
+      const result = engineUpdateSettings(current, next, this.ts())
+      return { events: result.events, value: { blocked: false } }
+    })
+    if (outcome.value.blocked === true) throw this.blocked(outcome.state)
+    if (outcome.value.invalid === true) {
+      throw new FuturesError('INVALID_ARGUMENT', '强平风险度不能低于预警风险度')
+    }
+    return outcome.state.settings
   }
 
   private async ensureAccount(): Promise<FuturesAccountState> {

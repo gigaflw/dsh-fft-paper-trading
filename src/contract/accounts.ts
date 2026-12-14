@@ -4,6 +4,7 @@
  */
 
 import type { EquityPoint } from './domain.js'
+import type { PaperSettingsDefaults } from './common.js'
 
 /** Asset families that own their own ledger. v1 only grows `stock`. */
 export type AccountKind = 'stock' | 'futures'
@@ -54,6 +55,12 @@ export interface AccountMeta {
   cashAnnualRate?: number
   /** The ledger directory vanished while the registry still lists the entry. */
   missing?: boolean
+  /**
+   * Fee/rule defaults captured when the account was created. The genesis
+   * event records them on first open; later changes to the profile defaults
+   * never rewrite an existing account.
+   */
+  settings?: PaperSettingsDefaults
 }
 
 /** One row of the comparison page: enough to draw a curve and rank by return. */

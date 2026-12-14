@@ -21,6 +21,7 @@ export function emptyState(accountId: string): AccountState {
       maxOrderNotionalCents: 0,
       cashAnnualRate: 0,
     },
+    t1Enabled: true,
     positions: {},
     orders: {},
     fills: [],
@@ -42,6 +43,7 @@ function openState(state: AccountState, settings: PaperSettings, initialCashCent
   // Never install a partial settings object; `normalizeSettings` fills every
   // missing field so the next fill cannot multiply by `undefined`.
   state.settings = normalizeSettings(settings)
+  state.t1Enabled = state.settings.enableT1
   state.positions = {}
   state.orders = {}
   state.fills = []
@@ -68,7 +70,7 @@ function applyFill(state: AccountState, fill: FillRecord): void {
   if (fill.side === 'buy') {
     state.cashCents -= amount + fees
     position.qty += fill.qty
-    if (!state.settings.enableT1 || profileOf(fill.symbol).sameDaySellable) position.available += fill.qty
+    if (!state.t1Enabled || profileOf(fill.symbol).sameDaySellable) position.available += fill.qty
     position.costCents += amount + fees
     if (fill.name && !position.name) position.name = fill.name
     position.lastPrice = fill.price
@@ -148,6 +150,12 @@ export function applyEvent(state: AccountState, event: LedgerEvent): AccountStat
       if (state.createdAt === '') state.createdAt = event.ts
       break
     }
+    case 'account.settings': {
+      // A settings change is a normal ledger fact: replay applies it in order,
+      // so a later T+1 or interest day reads exactly the rules it ran with.
+      state.settings = normalizeSettings(event.payload.settings)
+      break
+    }
     case 'order.submitted': {
       const order = orderOf(state, { ...event.payload.order })
       state.orders[order.id] = order
@@ -203,8 +211,13 @@ export function applyEvent(state: AccountState, event: LedgerEvent): AccountStat
       state.tradeDate = point.date
       state.lastOpenedDate = point.date
       state.gaps = point.gaps
+      // The day boundary is where the configured T+1 mode becomes effective.
+      // Every holding that predates the open is sellable today, whichever mode
+      // is in force: with T+1 off nothing is ever locked, with T+1 on the new
+      // day releases yesterday's buys.
+      state.t1Enabled = point.t1Unlocked
       for (const position of Object.values(state.positions)) {
-        if (state.settings.enableT1) position.available = position.qty
+        position.available = position.qty
         const open = point.openPrices[position.symbol]
         if (open !== undefined) {
           position.lastPrice = open
@@ -222,7 +235,7 @@ export function applyEvent(state: AccountState, event: LedgerEvent): AccountStat
       // v2 advances the trade date and unlocks T+1 at the next open.
       if (state.ledgerVersion < 2) {
         state.tradeDate = point.nextDate ?? point.date
-        if (state.settings.enableT1) {
+        if (state.t1Enabled) {
           for (const position of Object.values(state.positions)) position.available = position.qty
         }
       }

@@ -106,6 +106,10 @@ export interface DayOpened {
   openPrices: Record<string, number>
   prevClose: Record<string, number>
   gaps: Record<string, number>
+  /**
+   * T+1 mode captured at this open (true = T+1 applies; the legacy field name
+   * reads backwards). `AccountState.t1Enabled` copies it on replay.
+   */
   t1Unlocked: boolean
   recordedAt: string
 }
@@ -124,6 +128,12 @@ export interface AccountState {
   initialCashCents: number
   cashCents: number
   settings: PaperSettings
+  /**
+   * T+1 mode in force for the current trading day. `settings.enableT1` is what
+   * the user configured; this is the value captured at the last `day.opened`,
+   * so a mid-day edit takes effect at the next open, not on the spot.
+   */
+  t1Enabled: boolean
   positions: Record<string, Position>
   orders: Record<string, Order>
   fills: FillRecord[]
@@ -158,6 +168,13 @@ export type LedgerEvent =
       ts: string
       type: 'account.reset'
       payload: { settings: PaperSettings; initialCashCents: number; tradeDate: string; reason: string }
+    }
+  | {
+      seq: number
+      id: string
+      ts: string
+      type: 'account.settings'
+      payload: { settings: PaperSettings }
     }
   | { seq: number; id: string; ts: string; type: 'order.submitted'; payload: { order: Order; quote: Quote; phase?: SessionPhase } }
   | { seq: number; id: string; ts: string; type: 'order.partially_filled'; payload: { orderId: string; fill: FillRecord } }

@@ -16,6 +16,7 @@ const PARTS = [
   '40-stock-tabs.js',
   '50-futures.js',
   '60-shell.js',
+  '65-settings.js',
   '70-plugin.js',
 ]
 const entry = await readFile(resolve(root, 'src/client/entry.js'), 'utf8')

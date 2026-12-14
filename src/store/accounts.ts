@@ -23,6 +23,7 @@ import { FUTURES_ACCOUNT_ID } from '../futures-contract.js'
 import { PaperError } from '../service/errors.js'
 import { paperRoot } from './paths.js'
 import { writeFileAtomic } from './atomic-file.js'
+import { readSettingsDefaults, sanitizeSettingsDefaults } from './settings-defaults.js'
 
 const REGISTRY_FILE = 'accounts.json'
 const REGISTRY_VERSION = 4
@@ -52,6 +53,12 @@ export interface AccountRegistryOptions {
   logger?: { warn(message: string): void }
   /** Limits used only by tests. */
   limits?: { maxPerKind?: number; tickMs?: { min?: number; max?: number } }
+}
+
+/** The settings seed is internal: public account shapes never carry it. */
+function publicMeta(meta: AccountMeta): AccountMeta {
+  const { settings: _settings, ...rest } = meta
+  return rest
 }
 
 export class AccountRegistry {
@@ -208,7 +215,7 @@ export class AccountRegistry {
     let accounts = options.includeArchived === true ? state.accounts : state.accounts.filter(item => item.archived !== true)
     if (options.kind !== undefined) accounts = accounts.filter(item => item.kind === options.kind)
     return {
-      accounts: accounts.map(meta => ({ ...meta })),
+      accounts: accounts.map(meta => publicMeta(meta)),
       defaultIds: { stock: DEFAULT_ACCOUNT_ID, futures: FUTURES_ACCOUNT_ID },
       currentIds: { ...state.currentIds },
       tickMs: state.tickMs,
@@ -229,7 +236,7 @@ export class AccountRegistry {
     await this.mutate(state => {
       state.currentIds = { ...state.currentIds, [kind]: meta.id }
     })
-    return { ...meta }
+    return publicMeta(meta)
   }
 
   /** Post-load lock flag; the service guard must not go stale on a copy. */
@@ -278,6 +285,10 @@ export class AccountRegistry {
   async create(input: { name: string; kind?: AccountKind; initialCashCents?: number; cashAnnualRate?: number }): Promise<AccountMeta> {
     const kind = input.kind ?? 'stock'
     const name = validateName(input.name)
+    // Snapshot once: a later edit to the profile defaults must not change what
+    // this account was created with. Reading outside the write queue keeps the
+    // registry mutation synchronous with respect to other writers.
+    const defaults = kind === 'stock' ? await readSettingsDefaults(this.root) : undefined
     let created: AccountMeta | undefined
     await this.mutate(state => {
       const live = state.accounts.filter(item => item.kind === kind)
@@ -294,13 +305,14 @@ export class AccountRegistry {
         ...(input.cashAnnualRate !== undefined && Number.isFinite(input.cashAnnualRate) && input.cashAnnualRate > 0
           ? { cashAnnualRate: Math.min(1, input.cashAnnualRate) }
           : {}),
+        ...(defaults === undefined ? {} : { settings: defaults }),
       }
       state.accounts.push(created)
     })
     // Materialise the directory now: a registered account without a directory
     // would look "missing" until its ledger is first opened.
     await mkdir(join(this.root, (created as AccountMeta).id), { recursive: true })
-    return { ...(created as AccountMeta) }
+    return publicMeta(created as AccountMeta)
   }
 
   private nextId(state: AccountsFile): string {
@@ -324,7 +336,7 @@ export class AccountRegistry {
       const meta = state.accounts.find(item => item.id === target.id) as AccountMeta
       meta.name = next
     })
-    return { ...((await this.resolve(target.id)) as AccountMeta) }
+    return publicMeta((await this.resolve(target.id)) as AccountMeta)
   }
 
   /** Flip a boolean flag on one account; used by archive/lock and their inverses. */
@@ -339,7 +351,7 @@ export class AccountRegistry {
       const meta = state.accounts.find(item => item.id === target.id) as AccountMeta
       Object.assign(meta, patch)
     })
-    return { ...((await this.resolve(target.id)) as AccountMeta) }
+    return publicMeta((await this.resolve(target.id)) as AccountMeta)
   }
 
   archive(reference: string): Promise<AccountMeta> {
@@ -388,6 +400,12 @@ function normaliseMeta(raw: unknown): AccountMeta | undefined {
       : {}),
     ...(typeof input.cashAnnualRate === 'number' && Number.isFinite(input.cashAnnualRate) && input.cashAnnualRate > 0
       ? { cashAnnualRate: Math.min(1, input.cashAnnualRate) }
+      : {}),
+    // The creation seed must survive a registry reload: dropping it here made a
+    // restart before the first ledger open silently fall back to the shipped
+    // defaults, and the next registry write erased it from disk too.
+    ...(kind === 'stock' && typeof input.settings === 'object' && input.settings !== null
+      ? { settings: sanitizeSettingsDefaults(input.settings) }
       : {}),
     ...(input.missing === true ? { missing: true } : {}),
   }

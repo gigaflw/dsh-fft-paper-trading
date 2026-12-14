@@ -10,7 +10,7 @@
  */
 
 /** Ledger schema version, independent from the stock ledger. */
-export const FUTURES_LEDGER_VERSION = 1
+export const FUTURES_LEDGER_VERSION = 2
 /** Fixed account id; the futures account is single and separate. */
 export const FUTURES_ACCOUNT_ID = 'futures'
 
@@ -38,6 +38,9 @@ export interface FuturesSettings {
   /** Fallback when the exchange fee is unknown. */
   defaultFeePerLotCents: number
 }
+
+/** Editable futures settings: starting cash is fixed by open/reset. */
+export type FuturesSettingsPatch = Partial<Omit<FuturesSettings, 'initialCashCents'>>
 
 export const DEFAULT_FUTURES_SETTINGS: FuturesSettings = {
   initialCashCents: 100_000_000,

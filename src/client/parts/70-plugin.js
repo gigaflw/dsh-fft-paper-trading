@@ -52,6 +52,18 @@
           'paperTrading.kline': { kind: 'single', scope: 'root' },
         },
       }, Dashboard))
+      // Settings section: the host pairs this nav row with the icon below.
+      // A host without the settings slot simply keeps the injection pending.
+      ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: SETTINGS_SECTION_ID,
+        order: 130,
+        label: panelLabel,
+      }, PaperSettingsSection))
+      ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+        name: 'settings.section.icon',
+        id: SETTINGS_SECTION_ID,
+      }, PaperGlyph))
       // The declared slot stays empty until dsh_kline fills it through its
       // optional host contract; without that plugin (or on an older chart) the
       // rail keeps its built-in simplified chart instead.

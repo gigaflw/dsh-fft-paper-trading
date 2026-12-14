@@ -1,21 +1,42 @@
 /* 20 · styles — the one CSS block injected into the host shadow root. */
 
+    /*
+     * Shared action colors for the panel and its settings section.
+     *
+     * Fill/ink/hover are one brand pair from fft-settings; the fallbacks keep
+     * the same pair when that plugin is absent. On-surface mixes the accent
+     * toward the current host label so accent text and focus rings follow a
+     * custom theme. The soft tint spells both values instead of reading the
+     * brand soft token: the brand layer follows the declared colorScheme,
+     * while light-dark() follows the scheme the panel is actually painted
+     * with, so a custom theme that declares light but paints dark still gets
+     * the dark tint under its light label text.
+     */
+    const PAPER_TOKEN_CSS = `
+      .pt-root, .pst-root { --paper-action-fill:var(--ft-accent-warm,light-dark(#cf5623, #ff8352));
+        --paper-action-hover:var(--ft-accent-warm-hover,light-dark(#b8481b, #ff9a72));
+        --paper-action-ink:var(--ft-accent-warm-ink,light-dark(#ffffff, #1a120e));
+        --paper-action-on-surface:color-mix(in srgb, var(--paper-action-fill) 50%, var(--dsw-alias-label-primary, #171b22));
+        --paper-accent-soft:light-dark(#fbeee8, #2b1d16);
+        --paper-surface:var(--dsw-alias-bg-layer-1, #ffffff);
+        --paper-surface-raised:var(--dsw-alias-bg-layer-2, #f7f8fa);
+        --paper-input-surface:var(--dsw-alias-bg-layer-1, #ffffff);
+        --paper-control-border:var(--dsw-alias-border-l4, rgba(45,49,66,.16));
+        --paper-muted:var(--dsw-alias-label-secondary, #49525f); }
+      .pt-root { --pt-accent:var(--paper-action-fill);
+        --pt-accent-hover:var(--paper-action-hover);
+        --pt-accent-ink:var(--paper-action-ink);
+        --pt-accent-soft:var(--paper-accent-soft); }
+      .pt-root :is(button, input, select, textarea, a, summary):focus-visible,
+      .pst-root :is(button, input, select, textarea, a, summary):focus-visible {
+        outline:2px solid var(--paper-action-on-surface); outline-offset:3px; }
+    `
     const CSS = `
-      /* Accent comes from the shared FT brand layer; the local aliases keep the
-         fallback in one place, so the panel still matches when fft-settings is
-         absent. The accent trio follows the brand palette. The soft tint spells
-         both values here instead of reading the brand token: the brand layer is
-         resolved from the theme's declared colorScheme, while light-dark()
-         follows the color-scheme the panel is actually painted with, so a
-         custom theme that declares light but paints dark still gets the dark
-         tint under its light label text. */
-      .pt-root { --pt-accent:var(--ft-accent-warm,light-dark(#cf5623, #ff8352));
-        --pt-accent-hover:var(--ft-accent-warm-hover,light-dark(#b8481b, #ff9a72));
-        --pt-accent-ink:var(--ft-accent-warm-ink,light-dark(#ffffff, #1a120e));
-        --pt-accent-soft:light-dark(#fbeee8, #2b1d16);
-        /* The page surface and its content use the whole centre column; the
-           K-line rail takes a fixed share on wide screens instead of a
-           centred reader column. */
+      ${PAPER_TOKEN_CSS}
+      /* The page surface and its content use the whole centre column; the
+         K-line rail takes a fixed share on wide screens instead of a
+         centred reader column. */
+      .pt-root {
         flex:1 1 auto; min-width:0; min-height:0; height:100%; box-sizing:border-box;
         overflow:auto; scrollbar-gutter:stable; width:100%; align-self:stretch;
         background:var(--dsw-alias-bg-base, #ffffff); color:var(--dsw-alias-label-primary, #171b22);
@@ -145,7 +166,7 @@
       .pt-btn { border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
         background:var(--dsw-alias-bg-layer-1, #fff); color:inherit; border-radius:var(--dsw-radius-xs, 4px);
         padding:5px 9px; cursor:pointer; font-size:12px; font-family:inherit; }
-      .pt-btn:hover { border-color:var(--pt-accent);
+      .pt-btn:hover:not(:disabled) { border-color:var(--pt-accent);
         background:var(--dsw-alias-interactive-bg-hover, #eef1f5); }
       .pt-btn[data-active="true"] { border-color:var(--pt-accent); background:var(--pt-accent-soft);
         color:var(--dsw-alias-label-primary, #171b22); font-weight:500; }
@@ -153,7 +174,9 @@
       .pt-btn-primary { background:var(--pt-accent);
         border-color:var(--pt-accent);
         color:var(--pt-accent-ink); font-weight:500; }
-      .pt-btn-primary:hover { background:var(--pt-accent-hover); border-color:var(--pt-accent-hover); }
+      .pt-btn-primary:hover:not(:disabled) { background:var(--pt-accent-hover); border-color:var(--pt-accent-hover); }
+      .pt-btn-primary[disabled] { opacity:1; background:var(--dsw-alias-button-primary-dimmed, var(--paper-surface-raised));
+        border-color:var(--paper-control-border); color:var(--dsw-alias-label-primary-dimmed, var(--paper-muted)); }
       .pt-btn-danger { color:var(--dsw-alias-state-error-primary, #a33b2a); }
       /* The only anchor styled as a button: a secondary utility, never an
          action, so it sits last in the header row. A normal line-height matches
@@ -177,7 +200,7 @@
       .pt-take-btn { flex:0 0 auto; box-sizing:border-box; height:30px; min-width:132px;
         display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
       .pt-take-arrow { color:var(--pt-accent); font-size:13px; line-height:1; }
-      .pt-take-btn[data-done="true"] { border-color:var(--pt-accent); background:var(--pt-accent-soft); color:var(--pt-accent); }
+      .pt-take-btn[data-done="true"] { border-color:var(--pt-accent); background:var(--pt-accent-soft); color:var(--paper-action-on-surface); }
       .pt-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
         overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
       .pt-seg { display:flex; box-sizing:border-box; border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
@@ -243,14 +266,14 @@
         padding:0; border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
         border-radius:var(--dsw-radius-xs, 4px); background:var(--dsw-alias-bg-layer-1, #fff);
         color:inherit; cursor:pointer; }
-      .pt-icon-btn:hover { border-color:var(--pt-accent); color:var(--pt-accent); }
+      .pt-icon-btn:hover { border-color:var(--pt-accent); color:var(--paper-action-on-surface); }
       /* Collapsed rail: a slim strip in wide layouts, a short bar once the panel
          stacks them; either way the rail stays one click away. */
       .pt-rail-collapsed { display:flex; align-items:flex-start; justify-content:center;
         min-height:32px; padding-top:8px; }
       .pt-rail-expand { display:flex; flex-direction:column; align-items:center; gap:6px; padding:4px 0;
         border:0; background:transparent; color:var(--dsw-alias-label-secondary, #49525f); cursor:pointer; }
-      .pt-rail-expand:hover { color:var(--pt-accent); }
+      .pt-rail-expand:hover { color:var(--paper-action-on-surface); }
       .pt-rail-expand-text { writing-mode:vertical-rl; font-size:11px; letter-spacing:.08em; }
       .pt-kline-card { display:flex; flex-direction:column; min-width:0; }
       .pt-kline-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
@@ -446,8 +469,8 @@
         text-align:right; white-space:nowrap; font-size:12px; }
       .pt-compare-table tr[data-lead="true"] td { background:var(--pt-accent-soft); }
       .pt-compare-table th.pt-sortable { cursor:pointer; user-select:none; }
-      .pt-compare-table th.pt-sortable:hover { color:var(--pt-accent); }
-      .pt-compare-table th[data-sorted="true"] { color:var(--pt-accent); }
+      .pt-compare-table th.pt-sortable:hover { color:var(--paper-action-on-surface); }
+      .pt-compare-table th[data-sorted="true"] { color:var(--paper-action-on-surface); }
       .pt-compare .pt-chart { height:200px; }
       @container paper-panel (max-width: 760px) { .pt-compare .pt-chart { height:150px; } }
       .pt-compare-name { display:flex; flex-direction:column; gap:1px; text-align:left; }

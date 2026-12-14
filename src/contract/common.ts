@@ -17,9 +17,10 @@ export const PAPER_ROUTE = '/api/ft-paper-trading' as const
 export const PAPER_MAX_BODY_BYTES = 256 * 1024
 /**
  * Ledger schema version. v4 stores every security as its canonical
- * `code.exchange` id; older ledgers used the raw input and are incompatible.
+ * `code.exchange` id; v5 added income events; v6 adds `account.settings`.
+ * Older ledgers migrate one adjacent version at a time; a newer one locks.
  */
-export const PAPER_LEDGER_VERSION = 5
+export const PAPER_LEDGER_VERSION = 6
 
 export type Side = 'buy' | 'sell'
 /** Share unit printed next to a quantity: stocks are 股, exchange-traded funds are 份. */
@@ -63,10 +64,11 @@ export interface PaperSettings {
   cashAnnualRate: number
 }
 
-export const DEFAULT_SETTINGS: PaperSettings = {
-  // 100 万，A 股模拟盘的常规默认值：1 手贵州茅台（约 14.5 万）也能买，
-  // 10 万会让新账户连一手高价股都下不了单。
-  initialCashCents: 100_000_000,
+/** Editable settings: the starting cash is fixed by open/reset and never patched. */
+export type PaperSettingsDefaults = Omit<PaperSettings, 'initialCashCents'>
+export type PaperSettingsPatch = Partial<PaperSettingsDefaults>
+
+export const DEFAULT_SETTINGS_DEFAULTS: PaperSettingsDefaults = {
   commissionRate: 0.00025,
   minCommissionCents: 500,
   stampDutyRate: 0.0005,
@@ -76,6 +78,13 @@ export const DEFAULT_SETTINGS: PaperSettings = {
   // Off by default: a paper account that silently grows cash would make every
   // buy/sell comparison wrong for users who never asked for interest.
   cashAnnualRate: 0,
+}
+
+export const DEFAULT_SETTINGS: PaperSettings = {
+  // 100 万，A 股模拟盘的常规默认值：1 手贵州茅台（约 14.5 万）也能买，
+  // 10 万会让新账户连一手高价股都下不了单。
+  initialCashCents: 100_000_000,
+  ...DEFAULT_SETTINGS_DEFAULTS,
 }
 
 export interface Quote {

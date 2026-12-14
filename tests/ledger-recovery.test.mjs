@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { DEFAULT_SETTINGS, PAPER_LEDGER_VERSION } from '../lib/contract.js'
-import { DEFAULT_FUTURES_SETTINGS, FUTURES_ACCOUNT_ID } from '../lib/futures-contract.js'
+import { DEFAULT_FUTURES_SETTINGS, FUTURES_ACCOUNT_ID, FUTURES_LEDGER_VERSION } from '../lib/futures-contract.js'
 import { AccountRepo } from '../lib/store/repo.js'
 import { FuturesRepo } from '../lib/store/futures-repo.js'
 import { backupsDir, eventsPath } from '../lib/store/paths.js'
@@ -31,7 +31,7 @@ function futuresOpened() {
     id: 'evt-1',
     ts: at,
     type: 'account.opened',
-    payload: { accountId: FUTURES_ACCOUNT_ID, settings: DEFAULT_FUTURES_SETTINGS, initialCashCents: DEFAULT_FUTURES_SETTINGS.initialCashCents, tradeDate: '2026-10-20' },
+    payload: { accountId: FUTURES_ACCOUNT_ID, settings: DEFAULT_FUTURES_SETTINGS, initialCashCents: DEFAULT_FUTURES_SETTINGS.initialCashCents, tradeDate: '2026-10-20', ledgerVersion: FUTURES_LEDGER_VERSION },
   }
 }
 

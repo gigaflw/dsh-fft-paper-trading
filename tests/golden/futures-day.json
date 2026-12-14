@@ -445,7 +445,7 @@
         "value": {
           "path": "<home>/paper-trading/futures/events.jsonl",
           "blocked": false,
-          "ledgerVersion": 1,
+          "ledgerVersion": 2,
           "snapshots": []
         }
       }
@@ -598,7 +598,7 @@
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 1
+            "ledgerVersion": 2
           }
         },
         {

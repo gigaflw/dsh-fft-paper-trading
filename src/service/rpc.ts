@@ -1,4 +1,4 @@
-import type { AccountMeta, BasketOrderInput, DataSourceStatus, NoteView, OrderDraft, RpcResult, Side } from '../contract.js'
+import type { AccountMeta, BasketOrderInput, DataSourceStatus, NoteView, OrderDraft, PaperSettingsDefaults, PaperSettingsPatch, RpcResult, Side } from '../contract.js'
 import type { PaperService } from './paper-service.js'
 import { PaperError } from './errors.js'
 import { argumentGuards, fail, failure, ok } from './rpc-support.js'
@@ -32,6 +32,7 @@ const MUTATING_ENDPOINTS: ReadonlySet<string> = new Set([
   'ledger/restore',
   'order/place',
   'basket/place',
+  'settings/update',
 ])
 
 /** Refuse a state change on a locked account before the service sees it. */
@@ -118,6 +119,72 @@ function period(value: unknown): '7d' | '30d' | 'all' {
   return '30d'
 }
 
+/** Every rate on the settings card is a decimal; 1% is the widest accepted. */
+const SETTINGS_RATE_MAX = 0.01
+/** 100 元: above this a "minimum commission" is a typo, not a broker plan. */
+const SETTINGS_MIN_COMMISSION_MAX_CENTS = 10_000
+
+function settingsRate(value: unknown, field: string, max: number): number {
+  const parsed = num(value, field)
+  if (!(parsed >= 0 && parsed <= max)) {
+    throw new PaperError('INVALID_ARGUMENT', `${field} 必须在 0 到 ${max} 之间`)
+  }
+  return parsed
+}
+
+function settingsInteger(value: unknown, field: string, max: number): number {
+  const parsed = num(value, field)
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > max) {
+    throw new PaperError('INVALID_ARGUMENT', `${field} 必须是 0 到 ${max} 的整数`)
+  }
+  return parsed
+}
+
+function settingsNonNegativeInteger(value: unknown, field: string): number {
+  const parsed = num(value, field)
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new PaperError('INVALID_ARGUMENT', `${field} 必须是非负整数`)
+  }
+  return parsed
+}
+
+/**
+ * Validate an editable settings patch.
+ *
+ * The starting cash is deliberately absent: it is fixed by the genesis/reset
+ * event, and letting it change here would rewrite what "initial" means.
+ */
+const SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  'commissionRate',
+  'minCommissionCents',
+  'stampDutyRate',
+  'transferFeeRate',
+  'enableT1',
+  'maxOrderNotionalCents',
+  'cashAnnualRate',
+])
+
+function settingsPatch(value: unknown): PaperSettingsPatch {
+  const input = record(value)
+  for (const key of Object.keys(input)) {
+    // `initialCashCents` is deliberately not patchable; a typo must fail loudly
+    // instead of silently updating nothing.
+    if (!SETTINGS_KEYS.has(key)) throw new PaperError('INVALID_ARGUMENT', `未知设置项 ${key}`)
+  }
+  const patch: PaperSettingsPatch = {}
+  if (input.commissionRate !== undefined) patch.commissionRate = settingsRate(input.commissionRate, 'commissionRate', SETTINGS_RATE_MAX)
+  if (input.minCommissionCents !== undefined) patch.minCommissionCents = settingsInteger(input.minCommissionCents, 'minCommissionCents', SETTINGS_MIN_COMMISSION_MAX_CENTS)
+  if (input.stampDutyRate !== undefined) patch.stampDutyRate = settingsRate(input.stampDutyRate, 'stampDutyRate', SETTINGS_RATE_MAX)
+  if (input.transferFeeRate !== undefined) patch.transferFeeRate = settingsRate(input.transferFeeRate, 'transferFeeRate', SETTINGS_RATE_MAX)
+  if (input.maxOrderNotionalCents !== undefined) patch.maxOrderNotionalCents = settingsNonNegativeInteger(input.maxOrderNotionalCents, 'maxOrderNotionalCents')
+  if (input.cashAnnualRate !== undefined) patch.cashAnnualRate = settingsRate(input.cashAnnualRate, 'cashAnnualRate', 1)
+  if (input.enableT1 !== undefined) {
+    if (typeof input.enableT1 !== 'boolean') throw new PaperError('INVALID_ARGUMENT', 'enableT1 必须是布尔值')
+    patch.enableT1 = input.enableT1
+  }
+  return patch
+}
+
 export interface PaperRpcOptions {
   /** Read-only data-source state for the panel header; absent means no service. */
   dataSource?: () => Promise<DataSourceStatus>
@@ -128,6 +195,15 @@ export interface PaperRpcOptions {
   notes?: {
     read: (accountId: string) => Promise<NoteView>
     write: (accountId: string, text: unknown) => Promise<NoteView>
+  }
+  /**
+   * Profile-level defaults for new accounts. Optional so a bare service (tests,
+   * tools) keeps working without a filesystem.
+   */
+  defaults?: {
+    read: () => Promise<PaperSettingsDefaults>
+    write: (patch: PaperSettingsPatch) => Promise<PaperSettingsDefaults>
+    reset: () => Promise<PaperSettingsDefaults>
   }
 }
 
@@ -176,6 +252,25 @@ export function createPaperRpcHandler(source: PaperService | PaperRpcResolver, o
         }
         case 'settings/get':
           return ok(await service.settingsView())
+        case 'settings/defaults/get': {
+          if (options.defaults === undefined) throw new PaperError('INTERNAL', '默认设置存储不可用')
+          return ok(await options.defaults.read())
+        }
+        case 'settings/defaults/update': {
+          if (options.defaults === undefined) throw new PaperError('INTERNAL', '默认设置存储不可用')
+          const input = record(payload ?? {})
+          if (input.reset === true) return ok(await options.defaults.reset())
+          const patch = settingsPatch(input.settings)
+          if (Object.keys(patch).length === 0) throw new PaperError('INVALID_ARGUMENT', '没有可更新的设置')
+          return ok(await options.defaults.write(patch))
+        }
+        case 'settings/update': {
+          const input = record(payload ?? {})
+          if (input.reset === true) return ok(await service.resetSettings())
+          const patch = settingsPatch(input.settings)
+          if (Object.keys(patch).length === 0) throw new PaperError('INVALID_ARGUMENT', '没有可更新的设置')
+          return ok(await service.updateSettings(patch))
+        }
         case 'market/quote': {
           const input = record(payload)
           const symbols = Array.isArray(input.symbols) ? input.symbols.filter((item): item is string => typeof item === 'string') : []

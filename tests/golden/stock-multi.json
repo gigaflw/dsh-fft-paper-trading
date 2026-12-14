@@ -582,12 +582,12 @@
   ],
   "store": {
     "tree": {
-      "<id2>": [
-        "events.jsonl"
-      ],
       "<id1>": [
         "events.jsonl",
         "note.md"
+      ],
+      "<id2>": [
+        "events.jsonl"
       ],
       "accounts.json": [
         "accounts.json"
@@ -597,40 +597,6 @@
       ]
     },
     "ledgers": {
-      "<id2>": [
-        {
-          "seq": 1,
-          "type": "account.opened",
-          "payload": {
-            "accountId": "<id2>",
-            "settings": {
-              "initialCashCents": 100000000,
-              "commissionRate": 0.00025,
-              "minCommissionCents": 500,
-              "stampDutyRate": 0.0005,
-              "transferFeeRate": 0.00001,
-              "enableT1": true,
-              "maxOrderNotionalCents": 0,
-              "cashAnnualRate": 0
-            },
-            "initialCashCents": 100000000,
-            "tradeDate": "2026-11-16",
-            "ledgerVersion": 5
-          }
-        },
-        {
-          "seq": 2,
-          "type": "day.opened",
-          "payload": {
-            "date": "2026-11-16",
-            "openPrices": {},
-            "prevClose": {},
-            "gaps": {},
-            "t1Unlocked": true,
-            "recordedAt": "<ts>"
-          }
-        }
-      ],
       "<id1>": [
         {
           "seq": 1,
@@ -649,7 +615,7 @@
             },
             "initialCashCents": 50000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 5
+            "ledgerVersion": 6
           }
         },
         {
@@ -722,6 +688,40 @@
           }
         }
       ],
+      "<id2>": [
+        {
+          "seq": 1,
+          "type": "account.opened",
+          "payload": {
+            "accountId": "<id2>",
+            "settings": {
+              "initialCashCents": 100000000,
+              "commissionRate": 0.00025,
+              "minCommissionCents": 500,
+              "stampDutyRate": 0.0005,
+              "transferFeeRate": 0.00001,
+              "enableT1": true,
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
+            },
+            "initialCashCents": 100000000,
+            "tradeDate": "2026-11-16",
+            "ledgerVersion": 6
+          }
+        },
+        {
+          "seq": 2,
+          "type": "day.opened",
+          "payload": {
+            "date": "2026-11-16",
+            "openPrices": {},
+            "prevClose": {},
+            "gaps": {},
+            "t1Unlocked": true,
+            "recordedAt": "<ts>"
+          }
+        }
+      ],
       "accounts.json": {
         "version": 4,
         "updatedAt": "<mtime>",
@@ -750,7 +750,16 @@
             "createdAt": "<mtime>",
             "archived": false,
             "locked": false,
-            "initialCashCents": 50000000
+            "initialCashCents": 50000000,
+            "settings": {
+              "commissionRate": 0.00025,
+              "minCommissionCents": 500,
+              "stampDutyRate": 0.0005,
+              "transferFeeRate": 0.00001,
+              "enableT1": true,
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
+            }
           },
           {
             "id": "<id2>",
@@ -758,7 +767,16 @@
             "name": "动量组",
             "createdAt": "<mtime>",
             "archived": false,
-            "locked": false
+            "locked": false,
+            "settings": {
+              "commissionRate": 0.00025,
+              "minCommissionCents": 500,
+              "stampDutyRate": 0.0005,
+              "transferFeeRate": 0.00001,
+              "enableT1": true,
+              "maxOrderNotionalCents": 0,
+              "cashAnnualRate": 0
+            }
           }
         ],
         "currentIds": {}
@@ -781,7 +799,7 @@
             },
             "initialCashCents": 100000000,
             "tradeDate": "2026-11-16",
-            "ledgerVersion": 5
+            "ledgerVersion": 6
           }
         },
         {

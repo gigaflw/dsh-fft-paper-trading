@@ -1,6 +1,21 @@
 /* Fake RPC backend + mount + scenarios for the UI harness. Runs in the page. */
 (function () {
   const ts = () => new Date().toISOString()
+  const DEFAULT_STOCK_SETTINGS = {
+    commissionRate: 0.00025, minCommissionCents: 500, stampDutyRate: 0.0005,
+    transferFeeRate: 0.00001, enableT1: true, maxOrderNotionalCents: 0, cashAnnualRate: 0,
+  }
+  const DEFAULT_FUTURES_SETTINGS = {
+    marginUplift: 0, feeMultiplier: 1, warnRiskRatio: 0.8, liquidateRiskRatio: 1,
+    closeBeforeDeListDays: 3, defaultFeePerLotCents: 0,
+  }
+  let profileDefaults = { ...DEFAULT_STOCK_SETTINGS }
+  const stockSettings = new Map()
+  const stockSettingsFor = ref => {
+    const key = ref === undefined || ref === '' ? 'default' : ref
+    if (!stockSettings.has(key)) stockSettings.set(key, { ...DEFAULT_STOCK_SETTINGS })
+    return stockSettings.get(key)
+  }
   const stockAccount = {
     accountId: 'default', currency: 'CNY', initialCash: 1000000, cash: 985000,
     marketValue: 15000, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0, netCashFlow: 0,
@@ -9,7 +24,7 @@
       { symbol: '600519.SH', name: '贵州茅台', qty: 100, available: 100, avgCost: 1400, lastPrice: 1450.5, marketValueCents: 14505000, unrealizedPnlCents: 505000, unrealizedPnlPct: 0.036 },
       { symbol: '000001.SZ', name: '平安银行', qty: 5000, available: 0, avgCost: 11.2, lastPrice: 11.3, marketValueCents: 5650000, unrealizedPnlCents: 50000, unrealizedPnlPct: 0.0089 },
     ],
-    settings: {},
+    settings: { ...DEFAULT_STOCK_SETTINGS },
   }
   const quote = { symbol: '600519.SH', name: '贵州茅台', last: 1450.5, prevClose: 1440, marketTs: ts(), source: 'fake' }
   const preview = {
@@ -49,6 +64,24 @@
   }
   /** Per-account answers for the endpoints the panel asks for by account. */
   function multiAccountView(endpoint, payload, accountRef) {
+    if (endpoint === 'settings/get') return { ...stockSettingsFor(accountRef) }
+    if (endpoint === 'settings/update') {
+      const current = stockSettingsFor(accountRef)
+      if (payload.reset === true) Object.assign(current, DEFAULT_STOCK_SETTINGS)
+      else Object.assign(current, payload.settings ?? {})
+      return { ...current }
+    }
+    if (endpoint === 'settings/defaults/get') return { ...profileDefaults }
+    if (endpoint === 'settings/defaults/update') {
+      if (payload.reset === true) profileDefaults = { ...DEFAULT_STOCK_SETTINGS }
+      else Object.assign(profileDefaults, payload.settings ?? {})
+      return { ...profileDefaults }
+    }
+    if (endpoint === 'futures/settings/update') {
+      if (payload.reset === true) futuresState.account.settings = { ...DEFAULT_FUTURES_SETTINGS }
+      else Object.assign(futuresState.account.settings, payload.settings ?? {})
+      return { ...futuresState.account.settings }
+    }
     if (endpoint === 'accounts/list') {
       const includeArchived = payload.includeArchived === true
       return {
@@ -115,6 +148,7 @@
       return {
         ...stockAccount, accountId: row.id, equity: row.equity,
         pnl: row.equity - 1000000, pnlPct: row.pnlPct, todayPnl: row.todayPnl * 1000000,
+        settings: { ...stockSettingsFor(row.id) },
       }
     }
     if (endpoint === 'review/get') {
@@ -145,7 +179,7 @@
   const futuresQuote = { symbol: 'RB2611.SHFE', name: '螺纹钢2611', last: 3200, preSettlement: 3150, openInterest: 120000, volume: 500000, marketTs: ts(), tradeDate: '2026-10-22' }
   const futuresStatus = { phase: 'trading', tradeDate: '2026-10-22', canSubmit: true, canMatch: true }
   const futuresState = {
-    account: { accountId: 'futures', currency: 'CNY', initialCash: 1000000, cash: 1000000, margin: 0, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0, netCashFlow: 0, riskRatio: 0, tradeDate: '2026-10-22', blocked: false, positions: [], settings: { warnRiskRatio: 0.8, liquidateRiskRatio: 1 } },
+    account: { accountId: 'futures', currency: 'CNY', initialCash: 1000000, cash: 1000000, margin: 0, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0, netCashFlow: 0, riskRatio: 0, tradeDate: '2026-10-22', blocked: false, positions: [], settings: { ...DEFAULT_FUTURES_SETTINGS } },
     orders: [],
     trades: [],
     positions: [],
@@ -181,7 +215,7 @@
       // banner; it stays undefined for every other scenario.
       ...(window.__dataProblem === undefined || window.__dataProblem === null ? {} : { problem: window.__dataProblem }),
     }),
-    'account/get': () => stockAccount,
+    'account/get': () => ({ ...stockAccount, settings: { ...stockSettingsFor('default') } }),
     'account/export': () => ({ path: '/tmp/paper-trading/events.jsonl', exists: true, content: '{"type":"account.opened"}\n' }),
     'account/reset': () => stockAccount,
     'account/deposit': (payload) => {
@@ -868,7 +902,7 @@
       const resetAccount = {
         accountId: 'default', currency: 'CNY', initialCash: 1000000, cash: 1000000,
         marketValue: 0, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0,
-        tradeDate: '2026-10-22', blocked: false, positions: [], settings: {},
+        tradeDate: '2026-10-22', blocked: false, positions: [], settings: { ...DEFAULT_FUTURES_SETTINGS },
       }
       window.__fake.on('account/get', () => resetAccount)
       window.__fake.on('account/reset', () => resetAccount)
@@ -894,7 +928,7 @@
       window.__fake.on('account/get', () => ({
         accountId: 'default', currency: 'CNY', initialCash: 1000000, cash: 1000000,
         marketValue: 0, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0,
-        tradeDate: tomorrow, blocked: false, positions: [], settings: {},
+        tradeDate: tomorrow, blocked: false, positions: [], settings: { ...DEFAULT_FUTURES_SETTINGS },
       }))
       const refresh = [...document.querySelectorAll('.pt-head button')].find(button => button.innerText === '刷新')
       if (refresh) e2e.click(refresh)
@@ -1615,7 +1649,7 @@
         tradeDate: '2026-10-22', blocked: true,
         blockedReason: 'events.jsonl 第 3 行校验失败：未知事件类型',
         ledgerPath: '/tmp/paper-trading/events.jsonl',
-        positions: [], settings: {},
+        positions: [], settings: { ...DEFAULT_FUTURES_SETTINGS },
       }))
       const refresh = [...document.querySelectorAll('.pt-head button')].find(button => button.innerText === '刷新')
       if (refresh) e2e.click(refresh)
@@ -1642,7 +1676,7 @@
         tradeDate: '2026-10-22', blocked: true,
         blockedReason: 'events.jsonl 第 5 行校验失败：未知事件类型',
         ledgerPath: '/tmp/paper-trading/futures/events.jsonl',
-        positions: [], settings: { warnRiskRatio: 0.8, liquidateRiskRatio: 1 },
+        positions: [], settings: { ...DEFAULT_FUTURES_SETTINGS },
       }))
       const refresh = [...document.querySelectorAll('.pt-head button')].find(button => button.innerText === '刷新')
       if (refresh) e2e.click(refresh)
@@ -2125,7 +2159,7 @@
         accountId: 'futures', currency: 'CNY', initialCash: 1000000, cash: 1000000,
         margin: 0, equity: 1000000, pnl: 0, pnlPct: 0, todayPnl: 0, riskRatio: 0,
         tradeDate: '2026-10-22', blocked: false, positions: [],
-        settings: { warnRiskRatio: 0.8, liquidateRiskRatio: 1 },
+        settings: { ...DEFAULT_FUTURES_SETTINGS },
       }
       window.__fake.on('futures/account/get', () => resetAccount)
       window.__fake.on('futures/account/reset', () => resetAccount)

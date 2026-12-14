@@ -7,7 +7,7 @@
  */
 
 import type { RpcResult } from '../contract.js'
-import type { FuturesDraft, FuturesExchange } from '../futures-contract.js'
+import type { FuturesDraft, FuturesExchange, FuturesSettingsPatch } from '../futures-contract.js'
 import type { FuturesService } from './futures-service.js'
 import { FuturesError } from './futures-service.js'
 import { argumentGuards, failure, ok } from './rpc-support.js'
@@ -45,6 +45,55 @@ function draftOf(value: unknown): FuturesDraft {
   }
 }
 
+function integerField(value: unknown, field: string, min: number, max: number): number {
+  const parsed = num(value, field)
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new FuturesError('INVALID_ARGUMENT', `${field} 必须是 ${min} 到 ${max} 的整数`)
+  }
+  return parsed
+}
+
+function nonNegativeIntegerField(value: unknown, field: string): number {
+  const parsed = num(value, field)
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new FuturesError('INVALID_ARGUMENT', `${field} 必须是非负整数`)
+  }
+  return parsed
+}
+
+function rangeField(value: unknown, field: string, min: number, max: number): number {
+  const parsed = num(value, field)
+  if (!(parsed >= min && parsed <= max)) {
+    throw new FuturesError('INVALID_ARGUMENT', `${field} 必须在 ${min} 到 ${max} 之间`)
+  }
+  return parsed
+}
+
+/** Validate the editable futures settings; the ordering check runs after merge. */
+const FUTURES_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  'marginUplift',
+  'feeMultiplier',
+  'warnRiskRatio',
+  'liquidateRiskRatio',
+  'closeBeforeDeListDays',
+  'defaultFeePerLotCents',
+])
+
+function futuresSettingsPatch(value: unknown): FuturesSettingsPatch {
+  const input = record(value)
+  for (const key of Object.keys(input)) {
+    if (!FUTURES_SETTINGS_KEYS.has(key)) throw new FuturesError('INVALID_ARGUMENT', `未知设置项 ${key}`)
+  }
+  const patch: FuturesSettingsPatch = {}
+  if (input.marginUplift !== undefined) patch.marginUplift = rangeField(input.marginUplift, 'marginUplift', 0, 1)
+  if (input.feeMultiplier !== undefined) patch.feeMultiplier = rangeField(input.feeMultiplier, 'feeMultiplier', 0, 10)
+  if (input.warnRiskRatio !== undefined) patch.warnRiskRatio = rangeField(input.warnRiskRatio, 'warnRiskRatio', 0, 2)
+  if (input.liquidateRiskRatio !== undefined) patch.liquidateRiskRatio = rangeField(input.liquidateRiskRatio, 'liquidateRiskRatio', 0, 2)
+  if (input.closeBeforeDeListDays !== undefined) patch.closeBeforeDeListDays = integerField(input.closeBeforeDeListDays, 'closeBeforeDeListDays', 0, 30)
+  if (input.defaultFeePerLotCents !== undefined) patch.defaultFeePerLotCents = nonNegativeIntegerField(input.defaultFeePerLotCents, 'defaultFeePerLotCents')
+  return patch
+}
+
 function periodOf(value: unknown): '7d' | '30d' | 'all' {
   return value === '7d' || value === 'all' ? value : '30d'
 }
@@ -63,6 +112,13 @@ export function createFuturesRpcHandler(service: FuturesService): FuturesRpcHand
       switch (endpoint) {
         case 'futures/account/get':
           return ok(await service.account())
+        case 'futures/settings/update': {
+          const input = record(payload ?? {})
+          if (input.reset === true) return ok(await service.resetSettings())
+          const patch = futuresSettingsPatch(input.settings)
+          if (Object.keys(patch).length === 0) throw new FuturesError('INVALID_ARGUMENT', '没有可更新的设置')
+          return ok(await service.updateSettings(patch))
+        }
         case 'futures/account/reset': {
           const input = record(payload)
           return ok(await service.reset(input.confirm === true))

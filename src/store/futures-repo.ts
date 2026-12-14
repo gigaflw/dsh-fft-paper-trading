@@ -16,6 +16,7 @@ import { quantizePrice } from '../core/futures/money.js'
 import { prepareFuturesLedger, replayFutures } from '../core/futures/replay.js'
 import type { FuturesAccountState, FuturesLedgerEvent } from '../core/futures/types.js'
 import { LedgerRepoBase, type LedgerPlane, type LedgerRepoOptions } from './ledger-repo-base.js'
+import { writeSnapshot } from './snapshots.js'
 import type { LedgerSnapshot } from './port.js'
 
 export interface FuturesRepoOptions {
@@ -98,6 +99,44 @@ export class FuturesRepo extends LedgerRepoBase<FuturesAccountState, FuturesLedg
       ...(options.logger === undefined ? {} : { logger: options.logger }),
     }
     super(FUTURES_PLANE, ledgerOptions)
+  }
+
+  /**
+   * Rewrite a v1 futures ledger into v2 (settings events).
+   *
+   * Only the genesis version changes; a failed validation keeps the original
+   * file and lets the normal replay path lock the account with the version
+   * reason. The pre-migration snapshot is written before the replacement.
+   */
+  protected override async tryMigrate(events: FuturesLedgerEvent[]): Promise<FuturesAccountState | undefined> {
+    const from = futuresLedgerVersionOf(events)
+    if (from !== 1) return undefined
+    const next = events.map(event => event.type === 'account.opened'
+      ? { ...event, payload: { ...event.payload, ledgerVersion: 2 } }
+      : event)
+    const seq = (events[events.length - 1]?.seq ?? 0) + 1
+    const marker: FuturesLedgerEvent = {
+      seq,
+      id: `evt-${seq}`,
+      ts: new Date().toISOString(),
+      type: 'ledger.migrated',
+      payload: { from: 1, to: 2 },
+    }
+    const candidate = [...next, marker]
+    const result = replayFutures(candidate, this.options.accountId)
+    if (result.issues.length > 0 || result.state.blocked) {
+      this.options.logger?.warn(`paper-trading: futures migration failed validation: ${[...result.issues, result.state.blockedReason ?? ''].join('; ')}`)
+      return undefined
+    }
+    try {
+      await writeSnapshot(this.store, this.backups(), 'pre-migrate')
+      await this.store.replace(candidate)
+    } catch (error) {
+      this.options.logger?.warn(`paper-trading: futures migration could not be written, continuing from memory: ${String(error)}`)
+      return result.state
+    }
+    this.options.logger?.warn('paper-trading: futures ledger migrated v1 → v2')
+    return result.state
   }
 
   /** Refresh position marks for the views only; never writes the ledger. */

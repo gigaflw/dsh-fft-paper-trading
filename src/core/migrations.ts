@@ -49,6 +49,7 @@ type Migration = (events: LedgerEvent[]) => LedgerEvent[]
 const MIGRATIONS: Record<number, Migration> = {
   3: migrateV3ToV4,
   4: migrateV4ToV5,
+  5: migrateV5ToV6,
 }
 
 /**
@@ -90,6 +91,19 @@ function keyedSymbols(record: Record<string, number>, where: string): Record<str
     next[canonical(key, where)] = value
   }
   return next
+}
+
+/**
+ * v5 → v6: settings are events now.
+ *
+ * Nothing about the existing events changes; the bump exists so an older build
+ * refuses the ledger instead of replaying an unknown `account.settings` as a
+ * no-op and then diverging on T+1 availability or interest.
+ */
+function migrateV5ToV6(events: LedgerEvent[]): LedgerEvent[] {
+  return events.map(event => event.type === 'account.opened'
+    ? { ...event, payload: { ...event.payload, ledgerVersion: 6 } }
+    : event)
 }
 
 /**

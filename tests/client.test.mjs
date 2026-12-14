@@ -178,9 +178,61 @@ test('browser bundle: the sidebar row follows the host interface language', () =
   assert.equal(rowLabel('ja'), meta('en'))
 })
 
+test('browser bundle: the settings section registers as paper-trading with the paper icon', () => {
+  const spec = loadClient()
+  const exportsObject = spec.factory(id => {
+    if (id === 'react') return fakeReact()
+    throw new Error(`unexpected require: ${id}`)
+  })
+  const { ctx, registrations } = fakeContext({ locale: { getLocale: () => ({ active: 'zh' }) } })
+  exportsObject.apply(ctx)
+  const section = registrations.find(item => item.options.name === 'settings.section')
+  assert.ok(section, 'the settings section is registered')
+  assert.equal(section.options.id, 'paper-trading')
+  assert.equal(section.options.order, 130)
+  assert.equal(typeof section.options.label, 'function')
+  assert.equal(section.options.label(), '模拟交易')
+  const icon = registrations.find(item => item.options.name === 'settings.section.icon')
+  const panellist = registrations.find(item => item.options.name === 'sidebar.panellist')
+  assert.ok(icon, 'the settings icon is registered')
+  assert.equal(icon.options.id, 'paper-trading')
+  assert.equal(icon.component, panellist.component, 'the settings row reuses the sidebar glyph')
+  // The section talks to the paper route itself; a settings proxy namespace
+  // would split ownership of the data.
+  assert.match(source, /settings\/defaults\/get/)
+  assert.match(source, /settings\/defaults\/update/)
+  assert.match(source, /futures\/settings\/update/)
+  assert.match(source, /settingsPercentRate/)
+  assert.match(source, /settingsFeeExample/)
+  assert.match(source, /新账户默认/)
+})
+
+test('browser bundle: primary actions pair their fill with the on-accent ink', () => {
+  const tokenStart = source.indexOf('const PAPER_TOKEN_CSS = `')
+  const tokenCss = source.slice(tokenStart, source.indexOf('\n    `', tokenStart))
+  assert.match(tokenCss, /--paper-action-fill:var\(--ft-accent-warm/)
+  assert.match(tokenCss, /--paper-action-hover:var\(--ft-accent-warm-hover/)
+  assert.match(tokenCss, /--paper-action-ink:var\(--ft-accent-warm-ink/)
+  assert.match(tokenCss, /--pt-accent-ink:var\(--paper-action-ink\)/)
+  assert.match(tokenCss, /--pt-accent-soft:var\(--paper-accent-soft\)/)
+  assert.match(tokenCss, /:focus-visible \{[^}]*outline:2px solid var\(--paper-action-on-surface\)/)
+
+  const settingsStart = source.indexOf('const SETTINGS_SECTION_CSS = `')
+  const settingsCss = source.slice(settingsStart, source.indexOf('\n    `', settingsStart))
+  assert.match(settingsCss, /\$\{PAPER_TOKEN_CSS\}/, 'the settings section shares the panel token block')
+  assert.match(settingsCss, /\.pst-btn-primary \{[^}]*background:var\(--paper-action-fill\)/)
+  assert.match(settingsCss, /\.pst-btn-primary \{[^}]*color:var\(--paper-action-ink\)/)
+  assert.ok(!/\.pst-btn-primary \{[^}]*color:var\(--dsw-alias-bg-base/.test(settingsCss), 'a background token must never be the button ink')
+  assert.match(settingsCss, /\.pst-btn-primary\[disabled\] \{[^}]*button-primary-dimmed/)
+  assert.match(settingsCss, /\.pst-btn-primary:hover:not\(:disabled\)/)
+  assert.match(settingsCss, /\.pst-chip:hover \{[^}]*color:var\(--paper-action-on-surface\)/)
+})
+
 test('browser bundle: the page surface fills the column, only the content is capped', () => {
   const start = source.indexOf('const CSS = `')
   const css = source.slice(start, source.indexOf('\n    `', start))
+  const tokenStart = source.indexOf('const PAPER_TOKEN_CSS = `')
+  const tokenCss = source.slice(tokenStart, source.indexOf('\n    `', tokenStart))
   const root = /\.pt-root \{[^}]*\}/.exec(css)
   assert.ok(root, 'page surface rule missing')
   assert.ok(!root[0].includes('max-width'), 'the surface must not cap its own width')
@@ -230,8 +282,9 @@ test('browser bundle: the page surface fills the column, only the content is cap
   // palette the panel is actually painted with (a custom theme can declare a
   // light scheme while painting dark surfaces, which put light text on a pale
   // tint). Its two values stay identical to the brand token.
-  assert.match(css, /--pt-accent-soft:light-dark\(#fbeee8, #2b1d16\)/)
-  assert.ok(!css.includes('--ft-accent-warm-soft'), 'the soft tint must follow the painted palette, not the declared one')
+  assert.match(tokenCss, /--paper-accent-soft:light-dark\(#fbeee8, #2b1d16\)/)
+  assert.ok(!tokenCss.includes('--ft-accent-warm-soft'), 'the soft tint must follow the painted palette, not the declared one')
+  assert.match(tokenCss, /--pt-accent-soft:var\(--paper-accent-soft\)/)
   // Direction reads before quantity and shares one half-width row with it.
   assert.match(css, /\.pt-field-pair \{[^}]*grid-template-columns:repeat\(2, minmax\(0, 1fr\)\)/)
   assert.match(source, /className: 'pt-span-2 pt-field-pair'[\s\S]{0,200}label: '方向'[\s\S]{0,400}数量（100 股\/份整数倍）/)

@@ -97,6 +97,19 @@ export function resetAccount(
   return { events, state: working, warnings: [] }
 }
 
+/**
+ * Replace the futures fee/risk settings as a ledger event.
+ *
+ * A settings edit must be replayed in order: margin and fee calculations on a
+ * later day have to use the parameters that were in force when they ran.
+ */
+export function updateSettings(state: FuturesAccountState, settings: FuturesSettings, ts: string): EngineResult {
+  const working = clone(state)
+  const events: FuturesLedgerEvent[] = []
+  append(working, events, { type: 'account.settings', payload: { settings: normalizeFuturesSettings(settings) } }, ts)
+  return { events, state: working, warnings: [] }
+}
+
 /** Move free cash in (`deposit`) or out (`withdraw`); positions and margin stay put. */
 export function depositCash(state: FuturesAccountState, amountCents: number, ts: string): EngineResult {
   assertCashAmount(amountCents)

@@ -16,6 +16,7 @@ import type {
   OrderDraft,
   OrderView,
   PaperSettings,
+  PaperSettingsPatch,
   PreviewView,
   Quote,
   ReviewView,
@@ -25,7 +26,7 @@ import type {
   DataProblem,
 } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
-import { accrueInterest, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
+import { accrueInterest, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
 import { daysBetween, todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
@@ -1036,6 +1037,35 @@ export class PaperService {
   async settingsView(): Promise<PaperSettings> {
     const state = await this.sync()
     return state.settings
+  }
+
+  /** Apply an editable settings patch; the starting cash and history stay put. */
+  async updateSettings(patch: PaperSettingsPatch): Promise<PaperSettings> {
+    return this.writeSettings(state => ({ ...state.settings, ...patch }))
+  }
+
+  /** Restore the shipped defaults, keeping the account's starting cash. */
+  async resetSettings(): Promise<PaperSettings> {
+    return this.writeSettings(state => ({ ...DEFAULT_SETTINGS, initialCashCents: state.settings.initialCashCents }))
+  }
+
+  /**
+   * One write path for both patching and resetting.
+   *
+   * The account may be mid-tick: the transaction re-reads the current state, so
+   * a settlement between `sync()` and the write cannot resurrect old settings.
+   */
+  private async writeSettings(build: (state: AccountState) => PaperSettings): Promise<PaperSettings> {
+    this.assertUnlocked()
+    const state = await this.sync()
+    if (state.blocked) throw this.blocked(state)
+    const outcome = await this.options.repo.transact(current => {
+      if (current.blocked) return { events: [], value: { blocked: true } }
+      const result = engineUpdateSettings(current, build(current), this.ts())
+      return { events: result.events, value: { blocked: false } }
+    })
+    if (outcome.value.blocked === true) throw this.blocked(outcome.state)
+    return outcome.state.settings
   }
 
   private async marketStatusAt(state: AccountState, nowIso: string): Promise<MarketStatus> {

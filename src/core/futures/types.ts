@@ -228,6 +228,13 @@ export type FuturesLedgerEvent =
       type: 'account.reset'
       payload: { settings: FuturesSettings; initialCashCents: number; tradeDate: string; reason: string }
     }
+  | {
+      seq: number
+      id: string
+      ts: string
+      type: 'account.settings'
+      payload: { settings: FuturesSettings }
+    }
   | { seq: number; id: string; ts: string; type: 'order.submitted'; payload: { order: FuturesOrder } }
   | { seq: number; id: string; ts: string; type: 'order.filled'; payload: { orderId: string; fill: FuturesFill } }
   | { seq: number; id: string; ts: string; type: 'order.rejected'; payload: { order: FuturesOrder; reason: string } }
@@ -245,6 +252,7 @@ export type FuturesLedgerEvent =
   | { seq: number; id: string; ts: string; type: 'cash.withdraw'; payload: { amountCents: number; tradeDate: string } }
   | { seq: number; id: string; ts: string; type: 'ledger.violation'; payload: { check: string; expected: string; actual: string } }
   | { seq: number; id: string; ts: string; type: 'ledger.repaired'; payload: { dropped: number; issues?: string[] } }
+  | { seq: number; id: string; ts: string; type: 'ledger.migrated'; payload: { from: number; to: number } }
 
 /** Codes the futures risk layer reports; the first block is futures-specific. */
 export type FuturesRiskCode =

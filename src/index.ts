@@ -46,8 +46,9 @@ import { AccountNotes } from './store/notes.js'
 import { AccountRegistry, DEFAULT_TICK_MS } from './store/accounts.js'
 import { AccountRepo } from './store/repo.js'
 import { FuturesRepo } from './store/futures-repo.js'
-import { instrumentsPath, resolveDshHome } from './store/paths.js'
+import { instrumentsPath, paperRoot, resolveDshHome } from './store/paths.js'
 import { ShortlistStore } from './store/shortlist.js'
+import { readSettingsDefaults, resetSettingsDefaults, writeSettingsDefaults } from './store/settings-defaults.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS, type AccountMeta, type DataSourceStatus } from './contract.js'
 import { UnavailableFuturesMarketData } from './data/unavailable-futures-market-data.js'
 import type { FuturesMarketDataPort } from './data/futures-market-data-port.js'
@@ -98,6 +99,12 @@ export interface ApplyOptions {
 export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const logger = ctx.logger('ft-paper-trading')
   const home = resolveDshHome()
+  const defaultsRoot = paperRoot(home)
+  const settingsDefaults = {
+    read: () => readSettingsDefaults(defaultsRoot),
+    write: (patch: Parameters<typeof writeSettingsDefaults>[1]) => writeSettingsDefaults(defaultsRoot, patch),
+    reset: () => resetSettingsDefaults(defaultsRoot),
+  }
   const shortlist = new ShortlistStore(home)
   /**
    * Names are shared by every account and survive a restart. The lookup reads
@@ -173,6 +180,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     // event records them; both are merged over the shipped defaults.
     const accountSettings = {
       ...DEFAULT_SETTINGS,
+      ...(meta.settings === undefined ? {} : meta.settings),
       ...(meta.initialCashCents === undefined ? {} : { initialCashCents: meta.initialCashCents }),
       ...(meta.cashAnnualRate === undefined ? {} : { cashAnnualRate: meta.cashAnnualRate }),
     }
@@ -233,7 +241,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     if (meta.kind !== 'stock') throw new PaperError('INVALID_ARGUMENT', `账户「${meta.name}」不是股票账户`)
     return { service: stockService(meta), meta }
   }
-  const paperHandler = createPaperRpcHandler(resolveStock, { dataSource, notes })
+  const paperHandler = createPaperRpcHandler(resolveStock, { dataSource, notes, defaults: settingsDefaults })
   const accountsHandler = createAccountsRpcHandler(registry)
   // The comparison page reads every visible account; archived ones are only
   // reachable by id, so they stay out of the board.
