@@ -1061,8 +1061,12 @@
         h('div', { className: 'pt-card pt-kline-card' },
           h('div', { className: 'pt-kline-head' },
             h('div', { className: 'pt-kline-title' },
-              h('div', { className: 'pt-card-title', style: { margin: 0 } }, `${symbol || '—'} K线`),
-              h('div', { className: 'pt-note' }, quote ? `${symbolText(quote)} · ${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}` : '等待行情'),
+              // The slot draws its own instrument header; repeating the symbol
+              // and quote here would be a second, differently formatted copy.
+              h('div', { className: 'pt-card-title', style: { margin: 0 } }, showFallback ? `${symbol || '—'} K线` : 'K 线'),
+              showFallback
+                ? h('div', { className: 'pt-note' }, quote ? `${symbolText(quote)} · ${quote.source === 'daily-bar' ? '收盘' : '现价'} ${price(quote.last, quote.priceDecimals)}` : '等待行情')
+                : null,
             ),
             h('div', { className: 'pt-rail-actions' },
               showFallback ? h('div', { className: 'pt-row', style: { flexWrap: 'nowrap', alignItems: 'center' } },

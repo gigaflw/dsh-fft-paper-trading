@@ -21,6 +21,12 @@
     // the ticket, so the wallet pages match the stock ones one for one.
     const FUTURES_TABS = ['trade', 'positions', 'orders', 'review']
     const FUTURES_TAB_LABEL = { trade: '交易', positions: '持仓', orders: '订单', review: '复盘' }
+    /**
+     * The instrument a flat account opens on. It must be tradable (the ticket
+     * takes it as well) and have a keyless daily series (BaoStock), so a new
+     * user sees a real chart instead of an empty canvas.
+     */
+    const DEFAULT_SYMBOL = '600519.SH'
 
     /* ---------------------------------------------------------------- text --
        Pure formatting and vocabularies. Times are always zh-CN /

@@ -419,7 +419,7 @@
       await e2e.wait(() => document.querySelector('.pt-account-menu'))
       result.menu = [...document.querySelectorAll('.pt-account-item')].map(el => el.innerText.replace(/\n/g, ' '))
       result.selectable = [...document.querySelectorAll('.pt-account-item:not([data-archived])')].map(el => el.innerText.replace(/\n/g, ' '))
-      result.archivedNames = [...document.querySelectorAll('.pt-account-item[data-archived="true"]')].map(el => el.innerText.replace(/\n/g, ' '))
+      result.archivedNames = [...document.querySelectorAll('.pt-account-row[data-archived="true"]')].map(el => el.innerText.replace(/\n/g, ' '))
       result.showsArchived = result.archivedNames.some(text => text.includes('归档账户'))
       result.archivedSelectable = result.selectable.some(text => text.includes('归档账户'))
       // 2) Switching reloads the other ledger.
@@ -500,14 +500,31 @@
       e2e.click(document.querySelector('.pt-account-btn'))
       await e2e.wait(() => document.querySelector('.pt-account-menu'))
       result.selectable = [...document.querySelectorAll('.pt-account-item:not([data-archived])')].map(el => el.innerText.replace(/\n/g, ' '))
-      result.archivedNames = [...document.querySelectorAll('.pt-account-item[data-archived="true"]')].map(el => el.innerText.replace(/\n/g, ' '))
-      const restore = [...document.querySelectorAll('.pt-account-item[data-archived="true"]')].find(el => el.innerText.includes('新账户'))
-      e2e.click(restore)
-      await e2e.wait(() => e2e.text('.pt-account-btn').includes('新账户'), 8000)
-      result.restored = e2e.text('.pt-account-btn').replace(/\n/g, ' ')
-      e2e.click(document.querySelector('.pt-account-btn'))
+      result.archivedNames = [...document.querySelectorAll('.pt-account-row[data-archived="true"]')].map(el => el.innerText.replace(/\n/g, ' '))
+      const restoreRow = [...document.querySelectorAll('.pt-account-row[data-archived="true"]')].find(el => el.innerText.includes('新账户'))
+      e2e.click(restoreRow?.querySelector('.pt-account-restore'))
+      // Restoring returns the account to the list; it deliberately does not
+      // switch the panel (the notice says "已回到账户列表").
+      result.restoreNotice = await e2e.wait(() => {
+        const text = document.querySelector('.pt-inner')?.innerText ?? ''
+        return text.includes('已恢复归档') ? text : null
+      }, 4000)
+      if (document.querySelector('.pt-account-menu') === null) {
+        e2e.click(document.querySelector('.pt-account-btn'))
+      }
       await e2e.wait(() => document.querySelector('.pt-account-menu'))
-      e2e.click([...document.querySelectorAll('.pt-account-item:not([data-archived])')].find(el => el.innerText.includes('默认账户')))
+      // The list re-renders after the restore; wait for the row instead of
+      // reading it in the same frame as the menu.
+      const restoredRow = await e2e.wait(
+        () => [...document.querySelectorAll('.pt-account-item')].find(el => el.innerText.includes('新账户')),
+        4000,
+      )
+      result.restoredVisible = restoredRow !== null
+      const defaultItem = await e2e.wait(
+        () => [...document.querySelectorAll('.pt-account-item')].find(el => el.innerText.includes('默认账户')),
+        4000,
+      )
+      e2e.click(defaultItem)
       await e2e.wait(() => e2e.text('.pt-account-btn').includes('默认账户'))
       return result
     }
@@ -1575,6 +1592,17 @@
       result.stats = [...document.querySelectorAll('.pt-stat')].map(item => item.innerText)
       return result
     }
+    if (name === 'flat-default-symbol') {
+      window.__fake.on('account/get', () => ({ ...window.__baseStockAccount, positions: [] }))
+      window.__remount('none')
+      result.symbol = await e2e.wait(() => {
+        const value = document.querySelector('.pt-ticket-form input')?.value ?? ''
+        return value === '600519.SH' ? value : null
+      }, 4000)
+      result.takeButton = Boolean(document.querySelector('.pt-take-btn'))
+      window.__fake.on('account/get', () => window.__baseStockAccount)
+      return result
+    }
     if (name === 'locked-account') {
       const stockButton = e2e.byText('股票')[0]
       if (stockButton) e2e.click(stockButton)
@@ -1894,15 +1922,26 @@
       if (stockButton) e2e.click(stockButton)
       await new Promise(done => setTimeout(done, 500))
       window.__remount('identity')
-      await new Promise(done => setTimeout(done, 600))
+      await new Promise(done => setTimeout(done, 700))
       const trade = [...document.querySelectorAll('.pt-tab')].find(item => item.innerText === '交易')
       if (trade) e2e.click(trade)
       await new Promise(done => setTimeout(done, 300))
-      result.symbol = document.querySelector('.pt-ticket-form input')?.value ?? null
-      result.notice = await e2e.wait(() => {
-        const node = [...document.querySelectorAll('.pt-note')].find(el => el.innerText.includes('已从 K 线选择'))
-        return node ? node.innerText.trim() : null
-      }, 3000)
+      // A chart identity is a viewer state, not an order: the ticket keeps the
+      // account default until the user asks for the chart's instrument.
+      result.symbolBefore = document.querySelector('.pt-ticket-form input')?.value ?? null
+      result.takeButton = Boolean(document.querySelector('.pt-take-btn'))
+      result.takeLabel = e2e.text('.pt-take-btn .pt-take-label')
+      result.railTitle = e2e.text('.pt-kline-title .pt-card-title')
+      result.railSub = e2e.text('.pt-kline-title .pt-note')
+      const take = document.querySelector('.pt-take-btn')
+      if (take) take.click()
+      await new Promise(done => setTimeout(done, 200))
+      result.symbolAfter = document.querySelector('.pt-ticket-form input')?.value ?? null
+      result.takeLabelAfter = e2e.text('.pt-take-btn .pt-take-label')
+      // The second press is a no-op that says so, in place.
+      if (take) take.click()
+      await new Promise(done => setTimeout(done, 100))
+      result.sameLabel = e2e.text('.pt-take-btn .pt-take-label')
       return result
     }
     if (name === 'slot-shadow') {
@@ -1943,6 +1982,8 @@
       result.chart = Boolean(document.querySelector('.pt-kline-body .pt-chart'))
       result.hint = e2e.text('.pt-kline-hint')
       result.retryButton = Boolean(e2e.byText('重试 K 线')[0])
+      result.railTitle = e2e.text('.pt-kline-title .pt-card-title')
+      result.railSub = e2e.text('.pt-kline-title .pt-note')
       window.__remount('none')
       await new Promise(done => setTimeout(done, 500))
       return result

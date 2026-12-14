@@ -94,8 +94,17 @@ test('browser bundle: factory loads and registers the sidebar panel', () => {
   assert.match(source, /ERROR_TEXT/)
   // The fake day/minute buttons only exist when the K-line slot is absent.
   assert.match(source, /showFallback \? h\('div', \{ className: 'pt-row'/)
-  // K-line identity must not rewrite the ticket when the symbol did not change.
-  assert.match(source, /formSymbol\.current/)
+  // A live slot draws its own instrument header; the paper rail must not repeat
+  // the symbol or quote beside it.
+  assert.match(source, /showFallback \? `\$\{symbol \|\| '—'\} K线` : 'K 线'/)
+  // Viewing the chart no longer rewrites the ticket: only the explicit action
+  // copies the chart symbol across, and its target is the chart's own report.
+  assert.ok(!source.includes('已从 K 线选择'), 'the chart must not fill the ticket by itself')
+  assert.ok(!source.includes('programmatic.current'), 'the echo guard left with the write-back')
+  assert.match(source, /const chartSymbol = useRef\(''\)/)
+  assert.match(source, /取 K 线标的/)
+  assert.match(source, /const DEFAULT_SYMBOL = '600519\.SH'/)
+  assert.match(source, /biggestHolding\(account\.positions \?\? \[\]\) \|\| DEFAULT_SYMBOL/)
   // Every code the panel shows is the host's canonical `code.exchange` id.
   assert.match(source, /const symbolText = quote => \[quote\?\.symbol, quote\?\.name\]/)
   // dsh_kline's own suffixes are folded to canonical ids before they reach the ticket.
@@ -453,8 +462,9 @@ test('browser bundle: the ticket starts from the biggest holding', () => {
   // A canonical code in the ticket drives the chart at once; a half-typed one
   // keeps the last confirmed instrument.
   assert.ok(source.includes('^\\d{6}\\.(SH|SZ|BJ)$'), 'the canonical-symbol guard is missing')
-  // A late echo from the chart must not bounce the field back.
-  assert.match(source, /programmatic\.current\.at < 300/)
+  // A chart identity update no longer bounces the ticket: only the explicit
+  // action writes it, and it targets what the chart currently shows.
+  assert.match(source, /const target = chartSymbol\.current \|\| current/)
 })
 
 test('browser bundle: a book row loads its instrument', () => {

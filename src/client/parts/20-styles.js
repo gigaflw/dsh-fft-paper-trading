@@ -166,10 +166,20 @@
       .pt-row > .pt-note, .pt-row > .pt-card-title, .pt-row > .pt-empty {
         align-self:center; margin-bottom:0; }
       .pt-field { display:flex; flex-direction:column; gap:3px; min-width:0; }
-      .pt-field span { font-size:11px; color:var(--dsw-alias-label-secondary, #49525f); }
+      .pt-field > span { font-size:11px; color:var(--dsw-alias-label-secondary, #49525f); }
       .pt-input { width:100%; min-width:0; box-sizing:border-box; padding:5px 7px; font-size:12px;
         border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18)); border-radius:var(--dsw-radius-xs, 4px);
         background:var(--dsw-alias-bg-base, #fff); color:inherit; font-family:inherit; }
+      /* Code field: the input and the chart-to-ticket action share one row; the
+         button keeps a fixed width so its in-place feedback never shifts it. */
+      .pt-code-line { display:flex; gap:6px; align-items:center; min-width:0; }
+      .pt-code-line .pt-input { flex:1 1 auto; min-width:0; }
+      .pt-take-btn { flex:0 0 auto; box-sizing:border-box; height:30px; min-width:132px;
+        display:inline-flex; align-items:center; justify-content:center; gap:3px; white-space:nowrap; }
+      .pt-take-arrow { color:var(--pt-accent); font-size:13px; line-height:1; }
+      .pt-take-btn[data-done="true"] { border-color:var(--pt-accent); background:var(--pt-accent-soft); color:var(--pt-accent); }
+      .pt-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+        overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
       .pt-seg { display:flex; box-sizing:border-box; border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
         border-radius:var(--dsw-radius-xs, 4px); overflow:hidden; }
       .pt-seg button { border:0; background:none; padding:5px 9px; cursor:pointer; font-size:12px;

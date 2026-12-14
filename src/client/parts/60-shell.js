@@ -134,11 +134,14 @@
       const symbolTouched = useRef(false)
       /** This account already got its default symbol (polls must not re-pick). */
       const defaultSymbolApplied = useRef(false)
-      /** Last symbol this panel pushed, with its time, to spot echoe from the chart. */
-      const programmatic = useRef({ at: 0, symbol: '' })
+      /**
+       * The instrument the chart currently shows, as reported by dsh_kline.
+       * It can differ from the ticket: the chart is a viewer, the ticket is the
+       * order, and only "取 K 线标的" copies across.
+       */
+      const chartSymbol = useRef('')
       const markSymbolTouched = useCallback(() => { symbolTouched.current = true }, [])
       const applySymbol = useCallback(symbol => {
-        programmatic.current = { at: Date.now(), symbol }
         formSymbol.current = symbol
         setForm(prev => ({ ...prev, symbol }))
       }, [])
@@ -265,10 +268,10 @@
         // picking from it would lock that account's biggest holding in as this
         // one's default and never correct itself once the real data lands.
         if (account.accountId !== undefined && currentAccountId !== null && account.accountId !== currentAccountId) return
-        const picked = biggestHolding(account.positions ?? [])
-        // The first account read may still be carrying no positions; only lock
-        // the default in once there is something to pick.
-        if (picked === '') return
+        const picked = biggestHolding(account.positions ?? []) || DEFAULT_SYMBOL
+        // A flat account still gets a first screen: the sample instrument takes
+        // the place of the missing holding, so the chart and the ticket both
+        // start on a real, tradable series instead of an empty canvas.
         defaultSymbolApplied.current = true
         if (String(formSymbol.current).trim() !== '') return
         applySymbol(picked)
@@ -351,19 +354,28 @@
       }, [marketBoard, clearError])
 
       /**
-       * Only a real K-line selection may rewrite the ticket. dsh_kline calls
-       * `onIdentity` on its own during mount/route changes, so an unchanged
-       * symbol must not pop "已从 K 线选择 …" over the user's real feedback.
+       * dsh_kline reports the instrument its chart currently shows. Viewing
+       * the chart no longer rewrites the order ticket: the chart is a viewer,
+       * the ticket is the order, and only "取 K 线标的" crosses over.
        */
-      const klineIdentity = useCallback((symbol, name) => {
-        const next = foldHostSymbol(symbol)
-        if (!next || next === String(formSymbol.current).trim().toUpperCase()) return
-        // The chart also republishes the symbol we just pushed; a late echo must
-        // not bounce the field back to the previous instrument.
-        if (Date.now() - programmatic.current.at < 300) return
+      const klineIdentity = useCallback(symbol => {
+        const next = foldHostSymbol(String(symbol ?? ''))
+        if (next !== '') chartSymbol.current = next
+      }, [])
+
+      /**
+       * Copy the chart's instrument into the ticket. Returns what happened so
+       * the button can flash the matching label in place, without a notice.
+       * @returns {'taken' | 'same' | 'empty'}
+       */
+      const takeChartSymbol = useCallback(() => {
+        const current = String(formSymbol.current).trim().toUpperCase()
+        const target = chartSymbol.current || current
+        if (target === '') return 'empty'
+        if (target === current) return 'same'
         markSymbolTouched()
-        applySymbol(next)
-        setNotice(name ? `已从 K 线选择 ${name}` : '')
+        applySymbol(target)
+        return 'taken'
       }, [applySymbol, markSymbolTouched])
 
       useEffect(() => { void loadBars() }, [loadBars])
@@ -628,7 +640,6 @@
       /** Selling from a book only fills the ticket; the user still confirms. */
       const sellPosition = useCallback(position => {
         markSymbolTouched()
-        programmatic.current = { at: Date.now(), symbol: position.symbol }
         formSymbol.current = position.symbol
         setForm(prev => ({ ...prev, symbol: position.symbol, side: 'sell', type: 'market', qty: String(Math.min(position.available, position.qty)) }))
         setTab('trade')
@@ -791,6 +802,7 @@
                   onCancel: cancel,
                   onSell: sellPosition,
                   onPick: pickSymbol,
+                  onTakeSymbol: takeChartSymbol,
                   onSymbolInput: value => {
                     markSymbolTouched()
                     setForm(prev => ({ ...prev, symbol: symbolInput(value) }))

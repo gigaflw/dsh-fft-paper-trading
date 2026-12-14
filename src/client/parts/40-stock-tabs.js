@@ -5,11 +5,32 @@
     function TradeTab({
       account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError, previewHint,
       busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onSell,
-      onPick, onSymbolInput, previewErrorCode,
+      onPick, onSymbolInput, onTakeSymbol, previewErrorCode,
       onFillNames, fillingNames,
     }) {
       // Default to whichever book has content; the toggle keeps both one click away.
       const [book, setBook] = useState(() => (positions.length === 0 && pending.length > 0 ? 'orders' : 'positions'))
+      /**
+       * In-place feedback for "取 K 线标的": the label flips for a moment and
+       * comes back. No toast and no reserved line, so the ticket never moves.
+       */
+      const [takeState, setTakeState] = useState('idle')
+      const takeTimer = useRef(0)
+      const takeChart = () => {
+        const kind = onTakeSymbol()
+        setTakeState(kind)
+        window.clearTimeout(takeTimer.current)
+        takeTimer.current = window.setTimeout(() => setTakeState('idle'), 1200)
+      }
+      useEffect(() => () => window.clearTimeout(takeTimer.current), [])
+      const takeLabel = takeState === 'same' ? '已是图中标的'
+        : takeState === 'taken' ? '已取'
+        : takeState === 'empty' ? 'K 线还没有标的'
+        : '取 K 线标的'
+      const takeStatus = takeState === 'same' ? '票据已是图中标的'
+        : takeState === 'taken' ? '已取图中标的'
+        : takeState === 'empty' ? 'K 线还没有标的'
+        : ''
       const maxBuy = preview ? count(preview.maxBuyQty) : '—'
       const priceLabel = form.type === 'limit' ? '限价' : '参考价（可选）'
       const quoteHint = quote
@@ -33,11 +54,27 @@
         h('div', { className: 'pt-card pt-ticket-card' },
           h('div', { className: 'pt-ticket' },
             h('div', { className: 'pt-ticket-form' },
-              h(Field, { label: '代码', span: true }, h('input', {
-                className: 'pt-input', value: form.symbol, maxLength: 12, spellCheck: false,
-                placeholder: '600519 / 000001.SZ',
-                onChange: event => onSymbolInput(event.target.value),
-              })),
+              h('div', { className: 'pt-field pt-span-2' },
+                h('span', { id: 'pt-code-label' }, '代码'),
+                h('div', { className: 'pt-code-line' },
+                  h('input', {
+                    className: 'pt-input', value: form.symbol, maxLength: 12, spellCheck: false,
+                    placeholder: '600519 / 000001.SZ', 'aria-labelledby': 'pt-code-label',
+                    onChange: event => onSymbolInput(event.target.value),
+                  }),
+                  h('button', {
+                    type: 'button', className: 'pt-btn pt-take-btn',
+                    'data-done': takeState === 'idle' ? undefined : 'true',
+                    disabled: busy,
+                    onClick: takeChart,
+                    'aria-label': '取 K 线标的',
+                  },
+                    h('span', { className: 'pt-take-arrow', 'aria-hidden': 'true' }, '←'),
+                    h('span', { className: 'pt-take-label' }, takeLabel),
+                  ),
+                ),
+                h('span', { className: 'pt-visually-hidden', role: 'status', 'aria-live': 'polite' }, takeStatus),
+              ),
               h('div', { className: 'pt-span-2 pt-field-pair' },
                 h(Field, { label: '方向' }, h('div', { className: 'pt-seg' },
                   [['buy', '买入'], ['sell', '卖出']].map(([key, label]) =>
