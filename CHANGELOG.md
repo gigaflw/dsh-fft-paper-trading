@@ -4,6 +4,23 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.13.0] - 2026-12-15
+
+设置页可调整模拟交易费率与规则，货币基金收益按复权净值逐日计入现金，面板图表与下单票据可以各自保留标的。
+
+### Added
+
+- 支持在设置中调整模拟交易费率与规则
+- 新建股票账户可继承默认设置
+- 模拟交易：新增「取 K 线标的」按钮，图与票据可各自保留标的
+- 模拟交易：空账户默认打开贵州茅台 K 线
+- 旧账本无需迁移，新旧插件可互读
+
+### Fixed
+
+- 货币基金收益按复权净值逐日计入现金
+- 宿主版本下限真正生效，兼容 DSH 0.3 的 React 19
+
 ## [0.12.3] - 2026-12-14
 
 共享底座改为下界消费：安装时带上已迁到新网关的 settings 0.8.1 与 ftshare 0.4.9，不再被 `^0.7.3` 钉在仍然请求旧网关的旧版设置页上。
@@ -474,3 +491,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.10.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.8.1...v0.9.0
 [0.12.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.0...v0.12.1
+[0.13.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.3...v0.13.0
