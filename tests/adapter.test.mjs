@@ -290,6 +290,87 @@ test('ftshare adapter: a factor of 1 is no distribution, and a rejected symbol i
   assert.deepEqual(result.signals, {})
 })
 
+test('ftshare adapter: money-market funds accrue from adjusted NAV, not daily profit', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_fund_fund_list' }, { tool: 'ft_v1_fund_fund_net_value' }]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      if (tool === 'ft_v1_fund_fund_list') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '511990', fund_type: '货币型' }] }
+      }
+      if (tool === 'ft_v1_fund_fund_net_value') {
+        return {
+          ok: true,
+          state: 'available',
+          rows: [
+            { nav_date: 20261213, adjusted_unit_nav: '139.612774', daily_profit: '0' },
+            { nav_date: 20261214, adjusted_unit_nav: '139.616653', daily_profit: '27.78' },
+          ],
+        }
+      }
+      throw new Error(`unexpected ${tool}`)
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.fundAccruals([{ symbol: '511990.SH', fromDate: '2026-12-13' }], '2026-12-14')
+  assert.equal(result.state, 'ok')
+  assert.deepEqual(result.moneyMarket, ['511990.SH'])
+  const signal = result.signals['511990.SH']
+  const expected = 139.616653 / 139.612774 - 1
+  assert.ok(Math.abs(signal.growth - expected) < 1e-12)
+  assert.equal(signal.navDate, '2026-12-14')
+  const navCall = calls.find(call => call.tool === 'ft_v1_fund_fund_net_value')
+  assert.equal(navCall.args.fund_code, '511990')
+  assert.equal(navCall.args.end_date, 20261214)
+})
+
+test('ftshare adapter: a non-money-market fund is not queried for NAV accrual', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_fund_fund_list' }, { tool: 'ft_v1_fund_fund_net_value' }]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      if (tool === 'ft_v1_fund_fund_list') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '511010', fund_type: '债券型' }] }
+      }
+      throw new Error(`unexpected ${tool}`)
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.fundAccruals([{ symbol: '511010.SH', fromDate: '2026-12-13' }], '2026-12-14')
+  assert.equal(result.state, 'ok')
+  assert.deepEqual(result.moneyMarket, [])
+  assert.deepEqual(result.signals, {})
+  assert.ok(!calls.some(call => call.tool === 'ft_v1_fund_fund_net_value'))
+})
+
+test('ftshare adapter: a failed fund NAV lookup keeps the symbol flagged and the state failed', async () => {
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_fund_fund_list' }, { tool: 'ft_v1_fund_fund_net_value' }]
+    },
+    async call(tool) {
+      if (tool === 'ft_v1_fund_fund_list') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '511990', fund_type: '货币型' }] }
+      }
+      if (tool === 'ft_v1_fund_fund_net_value') {
+        return { ok: false, state: 'failed', rows: [], notice: { code: 'UPSTREAM_UNAVAILABLE', message: 'down' } }
+      }
+      return { ok: true, state: 'available', rows: [] }
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const result = await data.fundAccruals([{ symbol: '511990.SH', fromDate: '2026-12-13' }], '2026-12-14')
+  assert.equal(result.state, 'failed')
+  assert.deepEqual(result.moneyMarket, ['511990.SH'])
+  assert.deepEqual(result.signals, {})
+})
+
 test('ftshare adapter: a fund quote falls back to the ETF bar interface', async () => {
   const calls = []
   const service = {

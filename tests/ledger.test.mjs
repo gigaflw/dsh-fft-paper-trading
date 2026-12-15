@@ -74,6 +74,7 @@ function makeData() {
       return { state: 'ok', quotes: [], page: 1 }
     },
     async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals() { return { state: 'ok', signals: {}, moneyMarket: [] } },
   }
 }
 

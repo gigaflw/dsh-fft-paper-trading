@@ -1,0 +1,234 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PaperService } from '../lib/service/paper-service.js'
+import { AccountRepo } from '../lib/store/repo.js'
+import { EventStore } from '../lib/store/event-store.js'
+import { eventsPath } from '../lib/store/paths.js'
+import { WeekdayTradingCalendar } from '../lib/data/trading-calendar-port.js'
+import { CachedMarketData } from '../lib/data/cached-market-data.js'
+
+const at = (date, hhmm) => new Date(`${date}T${hhmm}:00+08:00`)
+
+const bar = (date, close) => ({
+  time: new Date(`${date}T15:00:00+08:00`).toISOString(),
+  open: close,
+  high: close,
+  low: close,
+  close,
+  volume: 10_000,
+})
+
+function makeHome(name) {
+  return join(process.cwd(), 'build', 'paper-trading-test', `${name}-${process.pid}-${Date.now()}`)
+}
+
+function makeData() {
+  const quotes = new Map()
+  const bars = new Map()
+  return {
+    setQuote(symbol, price, ts, extra = {}) {
+      quotes.set(symbol, { symbol, name: '华宝添益A', last: price, marketTs: ts, fetchedAt: ts, ...extra })
+    },
+    setBars(symbol, list) {
+      bars.set(symbol, list)
+    },
+    async quotes(symbols) {
+      const rows = symbols.map(symbol => quotes.get(symbol)).filter(Boolean)
+      return rows.length > 0 ? { state: 'ok', quotes: rows } : { state: 'failed', quotes: [], notice: 'no quote' }
+    },
+    async dailyBars(symbol) {
+      return { state: 'ok', bars: bars.get(symbol) ?? [] }
+    },
+    async minuteBars() {
+      return { state: 'ok', bars: [] }
+    },
+    async search() {
+      return []
+    },
+    async marketList() {
+      return { state: 'ok', quotes: [], page: 1 }
+    },
+    async distributions() {
+      return { state: 'ok', signals: {} }
+    },
+    async fundAccruals() {
+      return { state: 'ok', signals: {}, moneyMarket: [] }
+    },
+  }
+}
+
+function makeService(home, data, now) {
+  const repo = new AccountRepo({ home, accountId: 'default' })
+  const service = new PaperService({
+    repo,
+    data,
+    calendar: new WeekdayTradingCalendar(),
+    now: () => now.current,
+  })
+  return { repo, service }
+}
+
+function setFundBars(data) {
+  data.setBars('511990.SH', [
+    bar('2026-10-19', 100),
+    bar('2026-10-20', 100),
+    bar('2026-10-21', 100),
+    bar('2026-10-22', 100),
+  ])
+}
+
+test('money-market fund: growth is accrued before the close and the cursor advances', async () => {
+  const home = makeHome('money-fund-accrual')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    setFundBars(data)
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    const calls = []
+    data.fundAccruals = async (requests, toDate) => {
+      calls.push({ requests, toDate })
+      return {
+        state: 'ok',
+        signals: { '511990.SH': { growth: 0.00002778, navDate: toDate } },
+        moneyMarket: ['511990.SH'],
+      }
+    }
+
+    await service.account()
+    await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
+    const cashAfterBuy = (await service.account()).cash
+
+    now.current = at('2026-10-21', '09:31')
+    await service.account() // closes 10-20: no prior close, no accrual yet
+    now.current = at('2026-10-22', '09:31')
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    const account = await service.account() // closes 10-21, accrues 10-20
+
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0], {
+      requests: [{ symbol: '511990.SH', fromDate: '2026-10-19' }],
+      toDate: '2026-10-20',
+    })
+    // 4200 shares × 100 × 0.00002778 = 11.6676 yuan → 1167 cents.
+    assert.ok(Math.abs(account.cash - (cashAfterBuy + 11.67)) < 0.01, `${account.cash} vs ${cashAfterBuy}`)
+    assert.equal(account.positions.find(item => item.symbol === '511990.SH').qty, 4200)
+
+    const store = new EventStore(eventsPath(home, 'default'))
+    const { events } = await store.readAll()
+    const dividend = events.find(event => event.type === 'cash.dividend')
+    assert.ok(dividend !== undefined)
+    assert.equal(dividend.payload.source, 'fund-nav-accrual')
+    assert.equal(dividend.payload.date, '2026-10-20')
+    assert.equal(dividend.payload.symbol, '511990.SH')
+    assert.equal(dividend.payload.qty, 4200)
+    assert.equal(dividend.payload.amountCents, 1167)
+    const closed = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.ok(dividend.seq < closed.seq)
+    assert.equal(closed.payload.income, 'ok')
+    assert.deepEqual(closed.payload.fundIncomeCursor, { '511990.SH': '2026-10-20' })
+    // No ledger version bump or migration marker: the new source rides on the
+    // existing cash.dividend event so old and new builds still interoperate.
+    const genesis = events.find(event => event.type === 'account.opened' || event.type === 'account.reset')
+    assert.equal(genesis.payload.ledgerVersion ?? 6, 6)
+    assert.ok(!events.some(event => event.type === 'ledger.migrated'))
+
+    now.current = at('2026-10-23', '09:31')
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    const next = await service.account() // closes 10-22, accrues 10-21
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1], {
+      requests: [{ symbol: '511990.SH', fromDate: '2026-10-20' }],
+      toDate: '2026-10-21',
+    })
+    assert.ok(Math.abs(next.cash - (cashAfterBuy + 23.34)) < 0.01, `${next.cash} vs ${cashAfterBuy + 23.34}`)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('money-market fund: a failed NAV lookup is skipped but the cursor still advances', async () => {
+  const home = makeHome('money-fund-skipped')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    setFundBars(data)
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    let fail = true
+    const calls = []
+    data.fundAccruals = async (requests, toDate) => {
+      calls.push({ requests, toDate })
+      if (fail) return { state: 'failed', signals: {}, moneyMarket: ['511990.SH'], notice: 'nav down' }
+      return {
+        state: 'ok',
+        signals: { '511990.SH': { growth: 0.00002778, navDate: toDate } },
+        moneyMarket: ['511990.SH'],
+      }
+    }
+
+    await service.account()
+    await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
+    const cashAfterBuy = (await service.account()).cash
+
+    now.current = at('2026-10-21', '09:31')
+    await service.account()
+    now.current = at('2026-10-22', '09:31')
+    const skippedAccount = await service.account()
+
+    assert.ok(Math.abs(skippedAccount.cash - cashAfterBuy) < 0.01, 'no payout may be invented')
+    const store = new EventStore(eventsPath(home, 'default'))
+    let { events } = await store.readAll()
+    const skippedClose = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-21')
+    assert.equal(skippedClose.payload.income, 'skipped')
+    assert.deepEqual(skippedClose.payload.fundIncomeCursor, { '511990.SH': '2026-10-20' })
+    assert.ok(!events.some(event => event.type === 'cash.dividend'))
+
+    fail = false
+    now.current = at('2026-10-23', '09:31')
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    const recovered = await service.account()
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].requests[0].fromDate, '2026-10-20', 'the skipped day is not retried')
+    assert.equal(calls[1].toDate, '2026-10-21')
+    assert.ok(Math.abs(recovered.cash - (cashAfterBuy + 11.67)) < 0.01)
+    ;({ events } = await store.readAll())
+    const recoveredClose = events.find(event => event.type === 'day.closed' && event.payload.date === '2026-10-22')
+    assert.equal(recoveredClose.payload.income, 'ok')
+    assert.deepEqual(recoveredClose.payload.fundIncomeCursor, { '511990.SH': '2026-10-21' })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('cache: fund accruals are memoised per window and symbol', async () => {
+  const clock = 1_000_000
+  const asked = []
+  const upstream = {
+    async quotes() { return { state: 'ok', quotes: [] } },
+    async dailyBars() { return { state: 'ok', bars: [] } },
+    async minuteBars() { return { state: 'ok', bars: [] } },
+    async search() { return [] },
+    async marketList() { return { state: 'ok', quotes: [], page: 1 } },
+    async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals(requests, toDate) {
+      asked.push({ requests, toDate })
+      return {
+        state: 'ok',
+        signals: Object.fromEntries(requests.map(request => [request.symbol, { growth: 0.00002778, navDate: toDate }])),
+        moneyMarket: requests.map(request => request.symbol),
+      }
+    },
+  }
+  const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
+
+  const request = [{ symbol: '511990.SH', fromDate: '2026-10-19' }]
+  await cached.fundAccruals(request, '2026-10-20')
+  await cached.fundAccruals(request, '2026-10-20')
+  assert.equal(asked.length, 1, 'a second close on the same window costs nothing')
+
+  await cached.fundAccruals([{ symbol: '511990.SH', fromDate: '2026-10-20' }], '2026-10-21')
+  assert.equal(asked.length, 2, 'a different cursor is a different window')
+})

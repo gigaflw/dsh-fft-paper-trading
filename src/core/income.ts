@@ -33,6 +33,19 @@ export function distributionPerShare(signal: DistributionSignal, previousClose: 
   return previousClose * (1 - 1 / factor)
 }
 
+/**
+ * Per-share income from a total-return growth rate over a period.
+ *
+ * Money-market funds accrue daily and convert the return into shares; the sim
+ * keeps the share count fixed and credits the growth as cash. Growth is a
+ * decimal fraction (0.00002778, not 0.002778).
+ */
+export function accrualPerShare(growth: number, previousClose: number): number {
+  if (!Number.isFinite(growth) || growth <= 0) return 0
+  if (!Number.isFinite(previousClose) || previousClose <= 0) return 0
+  return previousClose * growth
+}
+
 /** Whole cents a holding received; never negative, never sub-cent. */
 export function dividendCents(qty: number, perShare: number): number {
   if (!Number.isInteger(qty) || qty <= 0) return 0

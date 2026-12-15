@@ -69,7 +69,7 @@ export interface PositionSnapshot {
 }
 
 /** Where a booked distribution came from; kept for audit, never for pricing. */
-export type IncomeSource = 'etf-adj-factor' | 'stock-dividend' | 'cash-rate'
+export type IncomeSource = 'etf-adj-factor' | 'stock-dividend' | 'fund-nav-accrual' | 'cash-rate'
 
 /** One cash income entry, derived from a ledger event. */
 export interface IncomeRecord {
@@ -98,6 +98,11 @@ export interface DayPoint {
   closeSource?: 'daily' | 'last' | 'missing'
   /** Whether today's distributions were booked; `skipped` means the data was missing. */
   income?: 'ok' | 'skipped'
+  /**
+   * Money-market fund accrual cursor per symbol: the last fund NAV date that
+   * has been accrued through. Optional so old ledgers replay unchanged.
+   */
+  fundIncomeCursor?: Record<string, string>
   recordedAt?: string
 }
 

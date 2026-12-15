@@ -83,6 +83,7 @@ function countingData(now) {
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
     async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals() { return { state: 'ok', signals: {}, moneyMarket: [] } },
   }
   return { counter, port }
 }
@@ -264,6 +265,7 @@ test('cache: one upstream call per symbol per tick, failures included', async ()
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
     async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals() { return { state: 'ok', signals: {}, moneyMarket: [] } },
   }
   const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
   const [first, second] = await Promise.all([cached.quotes(['600519.SH']), cached.quotes(['600519.SH'])])
@@ -291,6 +293,7 @@ test('cache: a failed fetch is negative-cached instead of hammering upstream', a
     async search() { return [] },
     async marketList() { return { state: 'ok', quotes: [], page: 1 } },
     async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals() { return { state: 'ok', signals: {}, moneyMarket: [] } },
   }
   const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })
   const first = await cached.quotes(['600519.SH'])
@@ -552,6 +555,9 @@ test('cache: distributions are memoised per symbol and trade date', async () => 
     async distributions(symbols, date) {
       asked.push({ symbols: [...symbols], date })
       return { state: 'ok', signals: Object.fromEntries(symbols.map(symbol => [symbol, { factor: 1.02 }])) }
+    },
+    async fundAccruals(requests, toDate) {
+      return { state: 'ok', signals: {}, moneyMarket: [] }
     },
   }
   const cached = new CachedMarketData(upstream, { ttlMs: 5_000, now: () => clock })

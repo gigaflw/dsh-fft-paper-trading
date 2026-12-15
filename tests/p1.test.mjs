@@ -38,6 +38,7 @@ function makeData() {
       return { state: 'ok', quotes: [...quotes], page: 1 }
     },
     async distributions() { return { state: 'ok', signals: {} } },
+    async fundAccruals() { return { state: 'ok', signals: {}, moneyMarket: [] } },
     quotesFixture: quotes,
     setQuote(symbol, price, ts, extra = {}) {
       const existing = quotes.find(item => item.symbol === symbol)

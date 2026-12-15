@@ -27,13 +27,13 @@ import type {
 } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
 import { accrueInterest, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
-import { daysBetween, todayTradeDate, tradeDateOf } from '../core/calendar.js'
+import { addDays, daysBetween, todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
 import { allocateBasket, parseBasketCsv } from '../core/basket.js'
 import { requireTradable, tryParseSymbol, type ListedSymbol } from '../core/symbol.js'
 import { profileOf } from '../core/instrument.js'
-import { distributionPerShare } from '../core/income.js'
+import { accrualPerShare, distributionPerShare } from '../core/income.js'
 import { computeFees } from '../core/fees.js'
 import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
@@ -319,7 +319,9 @@ export class PaperService {
     // Interest runs first: the day's dividend was not on deposit during the
     // period the interest covers.
     const interested = this.accrueDailyInterest(state, date, at)
-    const paid = await this.accrueIncome(interested.state, date, at)
+    const accrued = await this.accrueFundIncome(interested.state, date, at)
+    const paid = await this.accrueIncome(accrued.state, date, at)
+    const income = accrued.status === 'skipped' || paid.status === 'skipped' ? 'skipped' : 'ok'
     const closed = closeDay(paid.state, {
       date,
       nextTradeDate: next,
@@ -327,9 +329,75 @@ export class PaperService {
       recordedAt: nowIso,
       quotes: boundary.quotes,
       closeSource: boundary.source,
-      income: paid.status,
+      income,
+      ...(Object.keys(accrued.cursor).length === 0 ? {} : { fundIncomeCursor: accrued.cursor }),
     })
-    return { events: [...interested.events, ...paid.events, ...closed.events], state: closed.state }
+    return { events: [...interested.events, ...accrued.events, ...paid.events, ...closed.events], state: closed.state }
+  }
+
+  /**
+   * Book money-market fund growth for the period since the last accrual.
+   *
+   * The shares and price come from the previous close: NAV rows up to D-1 only
+   * accrue to a position held at that close, so buying on D earns nothing and
+   * selling on D still earns. The cursor is carried in day.closed because a
+   * skipped day (or a sub-cent payout) leaves no income event to infer it from.
+   */
+  private async accrueFundIncome(
+    state: AccountState,
+    date: string,
+    ts: string,
+  ): Promise<EngineResult & { status: 'ok' | 'skipped'; cursor: Record<string, string> }> {
+    const previous = state.dayEquity.at(-1)
+    if (previous === undefined) return { events: [], state, status: 'ok', cursor: {} }
+    const entitled = (previous.positions ?? []).filter(position => position.qty > 0)
+    if (entitled.length === 0) return { events: [], state, status: 'ok', cursor: {} }
+    const toDate = addDays(date, -1)
+    const previousCursor = previous.fundIncomeCursor ?? {}
+    const requests = entitled.map(position => ({
+      symbol: position.symbol,
+      // Backfill from the previous close's own date: income for that date was
+      // not yet published when the old snapshot was written.
+      fromDate: previousCursor[position.symbol] ?? addDays(previous.date, -1),
+    }))
+    const result = await this.options.data.fundAccruals(requests, toDate)
+    let status: 'ok' | 'skipped' = result.state === 'ok' ? 'ok' : 'skipped'
+    if (result.state !== 'ok') {
+      this.options.logger?.warn(`paper-trading: fund accruals incomplete for ${date}: ${result.notice ?? result.noticeCode ?? result.state}`)
+    }
+    const closePrices = previous.closePrices ?? {}
+    const dividends: DividendInput[] = []
+    const cursor: Record<string, string> = {}
+    for (const position of entitled) {
+      const symbol = position.symbol
+      if (!result.moneyMarket.includes(symbol)) continue
+      // A confirmed money-market fund's cursor advances even when its NAV
+      // failed: the missing day is recorded as skipped rather than retried.
+      cursor[symbol] = toDate
+      const signal = result.signals[symbol]
+      if (signal === undefined) {
+        status = 'skipped'
+        continue
+      }
+      if (signal.growth <= 0) continue
+      const prevClose = closePrices[symbol]
+      if (prevClose === undefined || !Number.isFinite(prevClose) || prevClose <= 0) {
+        status = 'skipped'
+        continue
+      }
+      const perShare = accrualPerShare(signal.growth, prevClose)
+      if (perShare <= 0) continue
+      dividends.push({
+        symbol,
+        qty: position.qty,
+        perShare,
+        source: 'fund-nav-accrual',
+        date: signal.navDate,
+      })
+    }
+    if (dividends.length === 0) return { events: [], state, status, cursor }
+    const paid = payDividends(state, toDate, dividends, ts)
+    return { ...paid, status, cursor }
   }
 
   /**

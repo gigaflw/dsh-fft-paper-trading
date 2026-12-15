@@ -32,6 +32,31 @@ export interface DistributionResult {
   noticeCode?: string
 }
 
+export interface FundAccrualRequest {
+  symbol: string
+  /** Last date already accrued (exclusive); the adapter measures growth after it. */
+  fromDate: string
+}
+
+export interface FundAccrualSignal {
+  /** Decimal growth of the adjusted unit NAV over (fromDate, toDate], e.g. 0.00002778. */
+  growth: number
+  /** Last NAV date included in that growth, ISO date. */
+  navDate: string
+}
+
+export interface FundAccrualResult {
+  state: DataState
+  signals: Record<string, FundAccrualSignal>
+  /**
+   * Symbols confirmed as money-market funds. Their accrual cursor advances even
+   * when the NAV lookup for the day failed, so a missing day is not retried.
+   */
+  moneyMarket: string[]
+  notice?: string
+  noticeCode?: string
+}
+
 /** The only market-data dependency of the service; tests provide a fake. */
 export interface MarketDataPort {
   quotes(symbols: string[]): Promise<QuoteResult>
@@ -43,6 +68,12 @@ export interface MarketDataPort {
   marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult>
   /** Cash distributions for one trade date; the adapter picks the source per class. */
   distributions(symbols: string[], date: string): Promise<DistributionResult>
+  /**
+   * Money-market fund growth for each request's (fromDate, toDate] window.
+   * The adapter classifies funds; non-money-market symbols are absent from
+   * both `signals` and `moneyMarket`.
+   */
+  fundAccruals(requests: FundAccrualRequest[], toDate: string): Promise<FundAccrualResult>
   /**
    * Optional: resolve display names for instruments the ledger does not name.
    * Adapters that cannot answer leave it out rather than returning an error.

@@ -18,7 +18,7 @@
  */
 
 import type { DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
-import type { BarsResult, DistributionResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, QuoteResult } from './market-data-port.js'
 
 /** Default quote lifetime: one host scheduler beat. */
 export const DEFAULT_QUOTE_TTL_MS = 5_000
@@ -64,6 +64,8 @@ export class CachedMarketData implements MarketDataPort {
   private readonly inflight = new Map<string, Promise<unknown>>()
   /** `date|symbol` → the signal (or absence) that date reported. */
   private readonly distributionsBySymbol = new Map<string, { at: number; signal?: DistributionSignal }>()
+  /** `from|to|symbol` → money-market growth and classification for that window. */
+  private readonly fundAccrualsBySymbol = new Map<string, { at: number; moneyMarket: boolean; signal?: FundAccrualSignal }>()
 
   constructor(private readonly inner: MarketDataPort, options: CachedMarketDataOptions = {}) {
     const configured = options.ttlMs ?? DEFAULT_QUOTE_TTL_MS
@@ -76,6 +78,7 @@ export class CachedMarketData implements MarketDataPort {
     this.quotesBySymbol.clear()
     this.memo.clear()
     this.distributionsBySymbol.clear()
+    this.fundAccrualsBySymbol.clear()
   }
 
   async quotes(symbols: string[]): Promise<QuoteResult> {
@@ -147,6 +150,49 @@ export class CachedMarketData implements MarketDataPort {
       if (signal !== undefined) signals[symbol] = signal
     }
     return { state: 'ok', signals, ...(result.notice === undefined ? {} : { notice: result.notice }) }
+  }
+
+  /**
+   * Per-symbol memo for money-market growth. The key carries both ends of the
+   * window, so two closes with different cursors never share a growth rate.
+   */
+  async fundAccruals(requests: FundAccrualRequest[], toDate: string): Promise<FundAccrualResult> {
+    const unique = new Map<string, FundAccrualRequest>()
+    for (const request of requests) {
+      const dedupeKey = `${request.fromDate}|${request.symbol}`
+      if (!unique.has(dedupeKey)) unique.set(dedupeKey, request)
+    }
+    if (unique.size === 0) return { state: 'ok', signals: {}, moneyMarket: [] }
+    const signals: Record<string, FundAccrualSignal> = {}
+    const moneyMarket: string[] = []
+    const missing: FundAccrualRequest[] = []
+    const now = this.now()
+    for (const request of unique.values()) {
+      const key = `${request.fromDate}|${toDate}|${request.symbol}`
+      const hit = this.fundAccrualsBySymbol.get(key)
+      if (hit !== undefined && now - hit.at < DISTRIBUTION_TTL_MS) {
+        if (hit.moneyMarket && !moneyMarket.includes(request.symbol)) moneyMarket.push(request.symbol)
+        if (hit.signal !== undefined) signals[request.symbol] = hit.signal
+        continue
+      }
+      missing.push(request)
+    }
+    if (missing.length === 0) return { state: 'ok', signals, moneyMarket }
+    const result = await this.inner.fundAccruals(missing, toDate)
+    for (const symbol of result.moneyMarket) if (!moneyMarket.includes(symbol)) moneyMarket.push(symbol)
+    for (const [symbol, signal] of Object.entries(result.signals)) signals[symbol] = signal
+    if (result.state !== 'ok') {
+      return { ...result, signals, moneyMarket }
+    }
+    for (const request of missing) {
+      const key = `${request.fromDate}|${toDate}|${request.symbol}`
+      this.fundAccrualsBySymbol.set(key, {
+        at: now,
+        moneyMarket: result.moneyMarket.includes(request.symbol),
+        ...(result.signals[request.symbol] === undefined ? {} : { signal: result.signals[request.symbol] }),
+      })
+    }
+    return { state: 'ok', signals, moneyMarket, ...(result.notice === undefined ? {} : { notice: result.notice }) }
   }
 
   async marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult> {

@@ -315,6 +315,8 @@ export interface DayCloseOptions {
   closeSource: 'daily' | 'last' | 'missing'
   /** Whether that day's distributions were booked before the snapshot. */
   income?: 'ok' | 'skipped'
+  /** Money-market fund accrual cursor carried into the close snapshot. */
+  fundIncomeCursor?: Record<string, string>
 }
 
 export interface DividendInput {
@@ -323,6 +325,8 @@ export interface DividendInput {
   /** Cash per share in yuan, from the data source. */
   perShare: number
   source: IncomeSource
+  /** Date the income belongs to; defaults to the close date. */
+  date?: string
 }
 
 /**
@@ -345,7 +349,7 @@ export function payDividends(
     if (amountCents <= 0) continue
     append(working, events, {
       type: 'cash.dividend',
-      payload: { date, symbol: item.symbol, qty: item.qty, perShare: item.perShare, amountCents, source: item.source },
+      payload: { date: item.date ?? date, symbol: item.symbol, qty: item.qty, perShare: item.perShare, amountCents, source: item.source },
     }, ts)
   }
   return { events, state: working }
@@ -405,6 +409,7 @@ export function closeDay(state: AccountState, options: DayCloseOptions): EngineR
     gaps: working.gaps,
     closeSource: options.closeSource,
     income: options.income ?? 'ok',
+    ...(options.fundIncomeCursor === undefined ? {} : { fundIncomeCursor: options.fundIncomeCursor }),
     recordedAt: options.recordedAt,
   }
   append(working, events, { type: 'day.closed', payload: point }, options.ts)

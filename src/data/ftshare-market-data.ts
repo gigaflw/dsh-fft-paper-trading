@@ -2,7 +2,7 @@ import type { Bar, DataState, DistributionSignal, MarketListResult, Quote, Symbo
 import { todayTradeDate } from '../core/calendar.js'
 import { profileOf } from '../core/instrument.js'
 import { boardOf, tryParseSymbol } from '../core/symbol.js'
-import type { BarsResult, DistributionResult, MarketDataPort, NameLookupResult, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, NameLookupResult, QuoteResult } from './market-data-port.js'
 
 /** Structural slice of `ctx.ftshareData`; no runtime import across packages. */
 export interface FtshareToolInfoLike {
@@ -198,6 +198,8 @@ export class FtshareMarketData implements MarketDataPort {
   private readonly klineTools: string[]
   private known: Set<string> | undefined
   private suspensionCache: { date: string; symbols: Set<string> } | undefined
+  /** canonical id → whether the fund's metadata says `fund_type=货币型`. */
+  private readonly moneyMarketCache = new Map<string, boolean>()
 
   constructor(private readonly service: FtshareDataLike, overrides: Mapping = {}) {
     this.quoteTools = overrides.quoteTools ?? DEFAULT_QUOTE_TOOLS
@@ -494,6 +496,111 @@ export class FtshareMarketData implements MarketDataPort {
     return {
       state,
       signals,
+      ...(notices.length === 0 ? {} : { notice: notices.join('；') }),
+      ...(noticeCode === undefined ? {} : { noticeCode }),
+    }
+  }
+
+  /**
+   * Classify a fund as money-market or not from its metadata.
+   *
+   * A missing row or a failed lookup is an error, not a silent "no accrual":
+   * treating an unknown fund as non-money-market would recreate the silent
+   * zero this accrual path exists to remove.
+   */
+  private async isMoneyMarket(symbol: { id: string; code: string }): Promise<{
+    state: DataState
+    value?: boolean
+    notice?: string
+    code?: string
+  }> {
+    const cached = this.moneyMarketCache.get(symbol.id)
+    if (cached !== undefined) return { state: 'ok', value: cached }
+    const result = await this.call('ft_v1_fund_fund_list', { fund_code: symbol.code, page: 1, page_size: 5 })
+    if (result.state !== 'ok') {
+      return { state: result.state, ...(result.notice === undefined ? {} : { notice: result.notice }), ...(result.code === undefined ? {} : { code: result.code }) }
+    }
+    const row = result.rows.find(item => String(item.fund_code ?? '') === symbol.code)
+    if (row === undefined) return { state: 'failed', notice: `未找到基金 ${symbol.code} 的基础信息` }
+    const value = String(row.fund_type ?? '') === '货币型'
+    this.moneyMarketCache.set(symbol.id, value)
+    return { state: 'ok', value }
+  }
+
+  /**
+   * Money-market growth for each request's (fromDate, toDate] window.
+   *
+   * The ETF adjustment factor is identically 1 for money-market funds, so this
+   * path reads the fund's total-return NAV series instead. `daily_profit` is
+   * not universal (511880 reports 0 while its adjusted NAV still grows), which
+   * is why the interval ratio of `adjusted_unit_nav` is the primary signal.
+   */
+  async fundAccruals(requests: FundAccrualRequest[], toDate: string): Promise<FundAccrualResult> {
+    const signals: Record<string, FundAccrualSignal> = {}
+    const moneyMarket: string[] = []
+    const notices: string[] = []
+    let noticeCode: string | undefined
+    let state: DataState = 'ok'
+    const toCompact = Number(toDate.replaceAll('-', ''))
+    for (const request of requests) {
+      const parsed = tryParseSymbol(request.symbol)
+      if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
+      const symbol = parsed.symbol
+      if (moneyMarket.includes(symbol.id)) continue
+      const classification = await this.isMoneyMarket(symbol)
+      if (classification.state !== 'ok') {
+        state = classification.state === 'denied' ? 'denied' : 'failed'
+        if (classification.notice !== undefined) notices.push(classification.notice)
+        if (noticeCode === undefined) noticeCode = classification.code
+        continue
+      }
+      if (classification.value !== true) continue
+      moneyMarket.push(symbol.id)
+      const fromCompact = Number(request.fromDate.replaceAll('-', ''))
+      const start = isoDaysBefore(request.fromDate, 30)
+      const result = await this.call('ft_v1_fund_fund_net_value', {
+        fund_code: symbol.code,
+        start_date: Number(start.replaceAll('-', '')),
+        end_date: toCompact,
+        page: 1,
+        page_size: 200,
+      })
+      if (result.state !== 'ok') {
+        state = result.state === 'denied' ? 'denied' : 'failed'
+        if (result.notice !== undefined) notices.push(result.notice)
+        if (noticeCode === undefined) noticeCode = result.code
+        continue
+      }
+      const rows = result.rows
+        .map(row => ({
+          date: Number(String(row.nav_date ?? '').replaceAll('-', '')),
+          adj: Number(row.adjusted_unit_nav),
+        }))
+        .filter(row => Number.isFinite(row.date) && Number.isFinite(row.adj) && row.adj > 0)
+        .sort((a, b) => a.date - b.date)
+      const base = rows.filter(row => row.date <= fromCompact).at(-1)
+      const end = rows.filter(row => row.date <= toCompact).at(-1)
+      if (base === undefined || end === undefined) {
+        state = 'failed'
+        notices.push(`缺少 ${symbol.id} 的基金净值`)
+        continue
+      }
+      const growth = toCompact <= fromCompact ? 0 : end.adj / base.adj - 1
+      if (!Number.isFinite(growth)) {
+        state = 'failed'
+        notices.push(`${symbol.id} 的基金净值无法换算`)
+        continue
+      }
+      const endDate = String(end.date)
+      signals[symbol.id] = {
+        growth: Math.max(0, growth),
+        navDate: `${endDate.slice(0, 4)}-${endDate.slice(4, 6)}-${endDate.slice(6, 8)}`,
+      }
+    }
+    return {
+      state,
+      signals,
+      moneyMarket,
       ...(notices.length === 0 ? {} : { notice: notices.join('；') }),
       ...(noticeCode === undefined ? {} : { noticeCode }),
     }
