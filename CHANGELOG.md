@@ -4,6 +4,18 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.13.1] - 2026-12-20
+
+模拟盘改用上游更名后的 `superkline`，修复 DSH 0.3 环境下 K 线无法加载的问题。
+
+### Changed
+
+- K 线依赖改为 `superkline >=0.9.0`，挂载配置与 npm 打包校验同步使用新包名。
+
+### Fixed
+
+- 修复在 DSH 0.3 上 K 线无法加载的问题。
+
 ## [0.13.0] - 2026-12-15
 
 设置页可调整模拟交易费率与规则，货币基金收益按复权净值逐日计入现金，面板图表与下单票据可以各自保留标的。
@@ -492,3 +504,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.9.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.8.1...v0.9.0
 [0.12.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.0...v0.12.1
 [0.13.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.3...v0.13.0
+[0.13.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.0...v0.13.1
