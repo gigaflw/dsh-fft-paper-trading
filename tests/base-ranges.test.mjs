@@ -20,7 +20,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'))
 
 test('shared bases are consumed as registry lower bounds, never caret pins', () => {
-  for (const name of ['@dsh-ft/dsh-fft-settings', '@dsh-ft/dsh-fft-ftshare', '@ftshare-lab/dsh-kline']) {
+  for (const name of ['@dsh-ft/dsh-fft-settings', '@dsh-ft/dsh-fft-ftshare', 'superkline']) {
     const spec = manifest.dependencies?.[name]
     assert.match(spec ?? '', /^>=\d+\.\d+\.\d+$/u, `${name} 必须写 registry 下界（>=x.y.z），实际 ${spec ?? '(未声明)'}`)
   }

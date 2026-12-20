@@ -20,6 +20,6 @@
     # `paperTrading.kline` slot. The MCP row stays out — paper-trading reads
     # quotes through the shared `ftshareData` service, not kline's tools.
     - id: dsh-kline-sidebar
-      name: '@ftshare-lab/dsh-kline'
+      name: 'superkline'
     - id: ft-paper-trading
       name: '@dsh-ft/dsh-fft-paper-trading'

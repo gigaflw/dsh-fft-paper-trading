@@ -14,12 +14,12 @@ importers:
       '@dsh-ft/dsh-fft-settings':
         specifier: '>=0.8.1'
         version: 0.8.1(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-api-remotes@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-scope@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-invariants@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4))))(@deepseek-ai/dsh-client-ui-layout@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4))(@deepseek-ai/dsh-client-ui-settings@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4))(@deepseek-ai/dsh-client-ui-slots@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4))(@deepseek-ai/dsh-credentials@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-invariants@0.2.0-rc.2(@deepseek-ai/cordis@4.0.4)))(@deepseek-ai/schemastery@3.18.5)(react@18.3.1)
-      '@ftshare-lab/dsh-kline':
-        specifier: '>=0.6.11'
-        version: 0.6.11
       react:
         specifier: ^18.2.0 || ^19.0.0
         version: 18.3.1
+      superkline:
+        specifier: '>=0.9.0'
+        version: 0.9.0
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.0.4
@@ -235,10 +235,6 @@ packages:
       '@deepseek-ai/dsh-credentials': '>=0.2.0-rc.2'
       '@deepseek-ai/schemastery': '>=3.18.4'
       react: ^18.2.0
-
-  '@ftshare-lab/dsh-kline@0.6.11':
-    resolution: {integrity: sha512-n6u5pzgll0U3ibzJenJPG0xAqn5cydJD8qdT/I4Or3ZbOltLIJo5tBPu+wHQuVKna2Rg8nFtpAuPOsbJRV/hKA==}
-    engines: {node: '>=22.19.0'}
 
   '@hono/node-server@2.1.5':
     resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
@@ -598,6 +594,11 @@ packages:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
 
+  superkline@0.9.0:
+    resolution: {integrity: sha512-8kqqh1fDJqM6EW9WHWpO1b4CpEtnHmXDqM2xnxs7TTHe4o9gWwwHASeSeEZGxQ24J8kHkZQ5zh0ZFegcxu8t0g==}
+    engines: {node: '>=22.19.0'}
+    hasBin: true
+
   toidentifier@1.0.1:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
     engines: {node: '>=0.6'}
@@ -834,8 +835,6 @@ snapshots:
       '@deepseek-ai/schemastery': 3.18.5
       fflate: 0.8.3
       react: 18.3.1
-
-  '@ftshare-lab/dsh-kline@0.6.11': {}
 
   '@hono/node-server@2.1.5(hono@4.13.14)':
     dependencies:
@@ -1229,6 +1228,8 @@ snapshots:
       side-channel-weakmap: 1.0.2
 
   statuses@2.0.2: {}
+
+  superkline@0.9.0: {}
 
   toidentifier@1.0.1: {}
 

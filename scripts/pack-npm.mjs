@@ -42,7 +42,7 @@ const packDir = join(workDir, 'pack')
 
 const INTERNAL_SETTINGS = '@dsh-ft/dsh-fft-settings'
 const INTERNAL_FTSHARE = '@dsh-ft/dsh-fft-ftshare'
-const KLINE = '@ftshare-lab/dsh-kline'
+const KLINE = 'superkline'
 
 const readManifest = dir => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
 const fail = message => { throw new Error(`pack-npm: ${message}`) }
