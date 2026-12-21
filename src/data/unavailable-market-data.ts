@@ -1,4 +1,4 @@
-import type { BarsResult, DistributionResult, FundAccrualResult, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, FundAccrualResult, MarketDataPort, MoneyMarketLookupResult, QuoteResult } from './market-data-port.js'
 import type { MarketListResult, SymbolHit } from '../contract.js'
 
 const NOT_READY = '行情服务未就绪'
@@ -37,5 +37,9 @@ export class UnavailableMarketData implements MarketDataPort {
 
   async fundAccruals(): Promise<FundAccrualResult> {
     return { state: 'failed', signals: {}, moneyMarket: [], notice: NOT_READY }
+  }
+
+  async moneyMarketFunds(): Promise<MoneyMarketLookupResult> {
+    return { state: 'failed', moneyMarket: [], notice: NOT_READY }
   }
 }

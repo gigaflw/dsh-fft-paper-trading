@@ -57,6 +57,15 @@ export interface FundAccrualResult {
   noticeCode?: string
 }
 
+/** Fund metadata classification used only for display hints. */
+export interface MoneyMarketLookupResult {
+  state: DataState
+  /** Symbols confirmed as money-market funds (`fund_type=货币型`). */
+  moneyMarket: string[]
+  notice?: string
+  noticeCode?: string
+}
+
 /** The only market-data dependency of the service; tests provide a fake. */
 export interface MarketDataPort {
   quotes(symbols: string[]): Promise<QuoteResult>
@@ -74,6 +83,11 @@ export interface MarketDataPort {
    * both `signals` and `moneyMarket`.
    */
   fundAccruals(requests: FundAccrualRequest[], toDate: string): Promise<FundAccrualResult>
+  /**
+   * Optional: classify listed funds as money-market or not. Used for the
+   * position hint, never for accrual; a failed lookup is not "not money-market".
+   */
+  moneyMarketFunds?(symbols: string[]): Promise<MoneyMarketLookupResult>
   /**
    * Optional: resolve display names for instruments the ledger does not name.
    * Adapters that cannot answer leave it out rather than returning an error.

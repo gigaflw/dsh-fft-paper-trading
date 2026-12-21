@@ -371,6 +371,36 @@ test('ftshare adapter: a failed fund NAV lookup keeps the symbol flagged and the
   assert.deepEqual(result.signals, {})
 })
 
+test('ftshare adapter: money-market classification is cached and never reads NAV', async () => {
+  const calls = []
+  const service = {
+    async listTools() {
+      return [{ tool: 'ft_v1_fund_fund_list' }, { tool: 'ft_v1_fund_fund_net_value' }]
+    },
+    async call(tool, args) {
+      calls.push({ tool, args })
+      if (tool !== 'ft_v1_fund_fund_list') throw new Error(`unexpected ${tool}`)
+      if (args.fund_code === '511990') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '511990', fund_type: '货币型' }] }
+      }
+      if (args.fund_code === '511010') {
+        return { ok: true, state: 'available', rows: [{ fund_code: '511010', fund_type: '债券型' }] }
+      }
+      throw new Error(`unexpected fund ${args.fund_code}`)
+    },
+  }
+  const data = new FtshareMarketData(service)
+  const first = await data.moneyMarketFunds(['511990.SH', '511010.SH', '600519.SH'])
+  assert.equal(first.state, 'ok')
+  assert.deepEqual(first.moneyMarket, ['511990.SH'])
+  assert.equal(calls.length, 2, 'stocks are not fund metadata lookups')
+  assert.ok(!calls.some(call => call.tool === 'ft_v1_fund_fund_net_value'))
+
+  const again = await data.moneyMarketFunds(['511990.SH', '511010.SH'])
+  assert.deepEqual(again.moneyMarket, ['511990.SH'])
+  assert.equal(calls.length, 2, 'successful classification is remembered for the process')
+})
+
 test('ftshare adapter: a fund quote falls back to the ETF bar interface', async () => {
   const calls = []
   const service = {

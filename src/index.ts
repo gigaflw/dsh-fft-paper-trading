@@ -142,6 +142,9 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     marketList: input => market.marketList(input),
     distributions: (symbols, date) => market.distributions(symbols, date),
     fundAccruals: (requests, toDate) => market.fundAccruals(requests, toDate),
+    moneyMarketFunds: symbols => market.moneyMarketFunds === undefined
+      ? Promise.resolve({ state: 'ok' as const, moneyMarket: [] })
+      : market.moneyMarketFunds(symbols),
   }
   // Every account shares one cache: N accounts holding the same symbol must not
   // cost N upstream calls, and inside one tick they must all see one price.

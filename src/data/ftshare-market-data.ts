@@ -2,7 +2,7 @@ import type { Bar, DataState, DistributionSignal, MarketListResult, Quote, Symbo
 import { todayTradeDate } from '../core/calendar.js'
 import { profileOf } from '../core/instrument.js'
 import { boardOf, tryParseSymbol } from '../core/symbol.js'
-import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, NameLookupResult, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, MoneyMarketLookupResult, NameLookupResult, QuoteResult } from './market-data-port.js'
 
 /** Structural slice of `ctx.ftshareData`; no runtime import across packages. */
 export interface FtshareToolInfoLike {
@@ -525,6 +525,38 @@ export class FtshareMarketData implements MarketDataPort {
     const value = String(row.fund_type ?? '') === '货币型'
     this.moneyMarketCache.set(symbol.id, value)
     return { state: 'ok', value }
+  }
+
+  /**
+   * Classify held funds for the position hint. Only metadata is read: no NAV
+   * request, no accrual, and an unknown answer stays an error rather than a
+   * silent "not a money-market fund".
+   */
+  async moneyMarketFunds(symbols: string[]): Promise<MoneyMarketLookupResult> {
+    const moneyMarket: string[] = []
+    const notices: string[] = []
+    let state: DataState = 'ok'
+    let noticeCode: string | undefined
+    for (const raw of symbols) {
+      const parsed = tryParseSymbol(raw)
+      if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
+      const symbol = parsed.symbol
+      if (moneyMarket.includes(symbol.id)) continue
+      const classification = await this.isMoneyMarket(symbol)
+      if (classification.state !== 'ok') {
+        state = classification.state === 'denied' ? 'denied' : 'failed'
+        if (classification.notice !== undefined) notices.push(classification.notice)
+        if (noticeCode === undefined) noticeCode = classification.code
+        continue
+      }
+      if (classification.value === true) moneyMarket.push(symbol.id)
+    }
+    return {
+      state,
+      moneyMarket,
+      ...(notices.length === 0 ? {} : { notice: notices.join('；') }),
+      ...(noticeCode === undefined ? {} : { noticeCode }),
+    }
   }
 
   /**

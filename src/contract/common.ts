@@ -180,6 +180,8 @@ export interface PositionView {
   marketValueCents?: number
   unrealizedPnlCents?: number
   unrealizedPnlPct?: number
+  /** Classified as a money-market fund; its yield accrues to cash, not cost. */
+  moneyMarket?: boolean
   unit: ShareUnit
   priceDecimals: PriceDecimals
 }

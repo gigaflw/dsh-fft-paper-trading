@@ -330,6 +330,23 @@
         border-bottom:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.12)); white-space:nowrap; }
       .pt-table td { padding:6px 7px; border-bottom:0.5px solid var(--dsw-alias-border-l4, rgba(45,49,66,.08));
         font-variant-numeric:tabular-nums; white-space:nowrap; height:30px; }
+      .pt-help-wrap { display:inline-flex; align-items:center; vertical-align:middle; }
+      .pt-help { display:inline-flex; align-items:center; justify-content:center; width:13px; height:13px;
+        margin-left:4px; border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.22)); border-radius:50%;
+        color:var(--dsw-alias-label-tertiary, #8b93a1); font-size:10px; line-height:1; vertical-align:middle;
+        cursor:help; user-select:none; }
+      .pt-help:hover, .pt-help:focus { color:var(--pt-accent); border-color:var(--pt-accent); outline:none; }
+      .pt-help-pop { position:fixed; z-index:2147483000; box-sizing:border-box;
+        width:max-content; max-width:min(300px, calc(100vw - 24px)); padding:7px 9px;
+        border-radius:6px; background:#1f2430; color:#fff;
+        box-shadow:0 6px 20px rgba(0,0,0,.24); font-size:11px; font-weight:400;
+        line-height:1.6; letter-spacing:0; white-space:normal; text-align:left;
+        pointer-events:none; }
+      /* Right-aligned numbers in a fixed slot keep both the decimal edge and
+         the trailing hint mark still while digits grow, shrink or change sign.
+         The header uses the same slot, so its mark lines up with the row mark. */
+      .pt-pnl { display:inline-flex; align-items:center; white-space:nowrap; }
+      .pt-pnl-value { display:inline-block; width:82px; text-align:right; font-variant-numeric:tabular-nums; }
       .pt-empty { color:var(--dsw-alias-label-secondary, #49525f); padding:12px 4px; }
       /* The panel can be translucent (a custom wallpaper shows through), so a
          10% tint alone left the text on the wallpaper. Give the banner its own

@@ -585,3 +585,34 @@ test('browser bundle: the ticket default waits for the selected account', () => 
   assert.match(source, /account\.accountId !== currentAccountId\) return/)
   assert.match(source, /if \(account\.accountId !== undefined && currentAccountId !== null/)
 })
+
+test('browser bundle: floating P&L and money-market rows explain their calculation', () => {
+  // The column hint spells out the price-only formula so a red money-market
+  // row is not mistaken for a missing yield bug.
+  assert.match(source, /const FLOAT_PNL_TIP = '浮盈亏 =（现价 − 成本价）× 数量。/)
+  assert.ok(source.includes('不含现金分红、利息和基金收益'))
+  // The money-market hint is attached only to classified positions and says
+  // where the yield actually goes.
+  assert.match(source, /const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提/)
+  assert.ok(source.includes('不冲减持仓成本'))
+  assert.ok(source.includes('实际收益看现金和复盘里的“分红/利息”'))
+  assert.match(source, /function HelpMark\(\{ label, tip \}\)/)
+  assert.match(source, /onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide/)
+  assert.match(source, /className: 'pt-help-pop', role: 'tooltip'/)
+  // The fund-specific hint trails that row's floating P&L value in the same
+  // right-hand slot as the header hint, not beside the instrument name.
+  assert.match(source, /h\('td', \{ className: tone\(position\.unrealizedPnlCents \?\? 0\) \},\s*h\('span', \{ className: 'pt-pnl' \},\s*h\('span', \{ className: 'pt-pnl-value' \}, cents\(position\.unrealizedPnlCents\)\),\s*position\.moneyMarket === true\s*\? h\(HelpMark/)
+  assert.equal((source.match(/position\.moneyMarket === true\s*\? h\(HelpMark/g) ?? []).length, 2)
+  assert.equal((source.match(/h\('td', null, position\.name \?\? '—'\),/g) ?? []).length, 2, 'names must not carry the fund hint')
+  assert.match(source, /\.pt-pnl-value \{ display:inline-block; width:82px; text-align:right; font-variant-numeric:tabular-nums; \}/)
+  assert.equal((source.match(/className: 'pt-pnl-value'/g) ?? []).length, 4, 'both P&L headers and both data columns use the fixed slot')
+  assert.equal((source.match(/className: 'pt-pnl-value' \}, '浮盈亏'\)/g) ?? []).length, 2, 'both headers use the same numeric slot')
+  assert.ok(!source.includes('pt-pnl-gutter'), 'no leading gutter remains')
+  assert.equal((source.match(/label: '浮盈亏计算方式'/g) ?? []).length, 2, 'both holdings tables need the column hint')
+  assert.equal((source.match(/label: '货币基金收益计算方式'/g) ?? []).length, 2, 'both holdings tables need the fund hint')
+  // The visible question mark needs its own compact style and keyboard focus.
+  assert.match(source, /\.pt-help \{[^}]*cursor:help/)
+  assert.match(source, /\.pt-help:hover, \.pt-help:focus/)
+  // The bubble must escape the scrollable book instead of being clipped by it.
+  assert.match(source, /\.pt-help-pop \{ position:fixed;[^}]*pointer-events:none/)
+})

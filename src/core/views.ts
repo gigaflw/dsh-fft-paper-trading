@@ -19,7 +19,7 @@ import { profileOf } from './instrument.js'
 import { priceLimitFor } from './price-limit.js'
 import type { AccountState, FillRecord, Order, Position } from './types.js'
 
-export function toPositionView(position: Position): AccountView['positions'][number] {
+export function toPositionView(position: Position, moneyMarket = false): AccountView['positions'][number] {
   const profile = profileOf(position.symbol, position.name)
   const avgCost = position.qty > 0 ? position.costCents / position.qty / 100 : 0
   const marketValueCents = position.lastPrice === undefined ? position.costCents : amountCents(position.lastPrice, position.qty)
@@ -34,6 +34,7 @@ export function toPositionView(position: Position): AccountView['positions'][num
     marketValueCents,
     unrealizedPnlCents: unrealized,
     unrealizedPnlPct: position.costCents > 0 ? unrealized / position.costCents : 0,
+    ...(moneyMarket ? { moneyMarket: true } : {}),
     unit: profile.unit,
     priceDecimals: profile.priceDecimals,
   }
@@ -102,9 +103,9 @@ export function todayCashFlowCents(state: AccountState): number {
     .reduce((sum, flow) => sum + (flow.type === 'deposit' ? flow.amountCents : -flow.amountCents), 0)
 }
 
-export function toAccountView(state: AccountState): AccountView {
+export function toAccountView(state: AccountState, moneyMarketSymbols?: ReadonlySet<string>): AccountView {
   const positions = Object.values(state.positions)
-    .map(toPositionView)
+    .map(position => toPositionView(position, moneyMarketSymbols?.has(position.symbol) === true))
     .sort((a, b) => a.symbol.localeCompare(b.symbol))
   const marketValueCents = positions.reduce((sum, item) => sum + (item.marketValueCents ?? 0), 0)
   const equity = state.cashCents + marketValueCents

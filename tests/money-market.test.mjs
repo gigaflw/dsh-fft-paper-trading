@@ -203,6 +203,55 @@ test('money-market fund: a failed NAV lookup is skipped but the cursor still adv
   }
 })
 
+test('money-market hint: positions are labelled once from fund metadata without touching the ledger', async () => {
+  const home = makeHome('money-fund-hint')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    setFundBars(data)
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    const asked = []
+    let state = 'ok'
+    data.moneyMarketFunds = async symbols => {
+      asked.push([...symbols])
+      return state === 'ok'
+        ? { state: 'ok', moneyMarket: ['511990.SH'] }
+        : { state: 'failed', moneyMarket: [], notice: 'down' }
+    }
+    const empty = await service.account()
+    assert.equal(empty.positions.length, 0)
+    assert.equal(asked.length, 0, 'an empty account asks for no fund metadata')
+
+    await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
+    const bought = await service.account()
+    assert.equal(bought.positions.find(item => item.symbol === '511990.SH').moneyMarket, true)
+    await service.account()
+    assert.equal(asked.length, 1, 'a revealed classification is not requested again')
+
+    // A failed lookup must not label the holding as a non-money-market fund;
+    // the retry is delayed rather than fired on every panel poll.
+    now.current = at('2026-10-20', '10:01')
+    const otherHome = makeHome('money-fund-hint-failed')
+    const other = makeService(otherHome, data, now)
+    state = 'failed'
+    try {
+      await other.service.account()
+      await other.service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 100 })
+      const before = asked.length
+      const view = await other.service.account()
+      assert.equal(view.positions.find(item => item.symbol === '511990.SH').moneyMarket, undefined)
+      assert.equal(asked.length, before + 1)
+      await other.service.account()
+      assert.equal(asked.length, before + 1, 'a failed lookup waits before retrying')
+    } finally {
+      await rm(otherHome, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('cache: fund accruals are memoised per window and symbol', async () => {
   const clock = 1_000_000
   const asked = []

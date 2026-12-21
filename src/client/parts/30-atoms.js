@@ -402,6 +402,50 @@
       return h('div', { className: 'pt-table-wrap' }, h('table', { className: 'pt-table' }, children))
     }
 
+    const FLOAT_PNL_TIP = '浮盈亏 =（现价 − 成本价）× 数量。只算价差，不含现金分红、利息和基金收益；成本价已含买入费用。'
+    const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提，次日收盘后计入现金，不冲减持仓成本。该行浮盈亏仍只算价差，所以可能长期为负；实际收益看现金和复盘里的“分红/利息”。'
+
+    /**
+     * A small hover/focus hint beside a column or a money-market fund name.
+     *
+     * The card is fixed to the viewport, not absolutely positioned inside the
+     * table: the holdings book scrolls and clips its own content, which would
+     * cut off a tooltip placed in normal flow. Coordinates are read from the
+     * mark when it opens and clamped so a narrow window never pushes the text
+     * off-screen. The card is pointer-inert, so leaving the mark closes it.
+     */
+    function HelpMark({ label, tip }) {
+      const [spot, setSpot] = useState(null)
+      const show = event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const width = Math.min(300, window.innerWidth - 24)
+        const half = width / 2
+        const left = Math.min(window.innerWidth - 12 - half, Math.max(12 + half, rect.left + rect.width / 2))
+        const below = rect.bottom + 8
+        const above = window.innerHeight - below < 140 && rect.top > 140
+        setSpot({ left, top: above ? rect.top - 8 : below, above })
+      }
+      const hide = () => setSpot(null)
+      return h('span', { className: 'pt-help-wrap' },
+        h('span', {
+          className: 'pt-help', role: 'img', tabIndex: 0,
+          'aria-label': `${label}：${tip}`,
+          onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide,
+          onKeyDown: event => { if (event.key === 'Escape') hide() },
+        }, '?'),
+        spot === null
+          ? null
+          : h('span', {
+            className: 'pt-help-pop', role: 'tooltip',
+            style: {
+              left: `${spot.left}px`,
+              top: `${spot.top}px`,
+              transform: spot.above ? 'translate(-50%, -100%)' : 'translateX(-50%)',
+            },
+          }, tip),
+      )
+    }
+
     /** A label/value row inside the `.pt-preview` cards. */
     const previewRow = (label, value, tone) => h('div', null, h('span', null, label), h('span', { className: tone || undefined }, value))
 

@@ -18,7 +18,7 @@
  */
 
 import type { DataState, DistributionSignal, MarketListResult, Quote, SymbolHit } from '../contract.js'
-import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, QuoteResult } from './market-data-port.js'
+import type { BarsResult, DistributionResult, FundAccrualRequest, FundAccrualResult, FundAccrualSignal, MarketDataPort, MoneyMarketLookupResult, QuoteResult } from './market-data-port.js'
 
 /** Default quote lifetime: one host scheduler beat. */
 export const DEFAULT_QUOTE_TTL_MS = 5_000
@@ -195,6 +195,17 @@ export class CachedMarketData implements MarketDataPort {
     return { state: 'ok', signals, moneyMarket, ...(result.notice === undefined ? {} : { notice: result.notice }) }
   }
 
+  /**
+   * Fund classification is stable metadata, so the adapter remembers successful
+   * answers. This pass-through keeps the shared port uniform and lets simpler
+   * adapters (tests, offline builds) leave the hint off.
+   */
+  async moneyMarketFunds(symbols: string[]): Promise<MoneyMarketLookupResult> {
+    const unique = [...new Set(symbols)]
+    if (unique.length === 0 || this.inner.moneyMarketFunds === undefined) return { state: 'ok', moneyMarket: [] }
+    return this.inner.moneyMarketFunds(unique)
+  }
+
   async marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult> {
     return this.remember(`list|${input.board ?? ''}|${input.page ?? 1}|${input.pageSize ?? 0}`, SEARCH_TTL_MS, () => this.inner.marketList(input))
   }
@@ -278,4 +289,3 @@ export class CachedMarketData implements MarketDataPort {
     }
   }
 }
-

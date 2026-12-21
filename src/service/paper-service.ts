@@ -99,6 +99,12 @@ export class PaperService {
   private readonly quoteGate = new QuoteRefreshGate()
   private tickQuotes: { key: string; quotes: Quote[] } | undefined
   private dataProblem: DataProblem | undefined
+  /** Funds confirmed as money-market, for the position-row hint. */
+  private readonly moneyMarketSymbols = new Set<string>()
+  /** Funds confirmed as something else, so a poll does not re-ask metadata. */
+  private readonly otherFundSymbols = new Set<string>()
+  /** Failed metadata asks wait before another upstream try. */
+  private fundKindRetryAt = 0
 
   private admin: LedgerAdmin<AccountState, AccountView> | undefined
 
@@ -134,7 +140,7 @@ export class PaperService {
   /** Attach the on-disk location so a locked account is repairable from a reply. */
   private viewOf(state: AccountState): AccountView {
     const named = this.options.directory?.applyTo(state) ?? state
-    const view = toAccountView(named)
+    const view = toAccountView(named, this.moneyMarketSymbols)
     const path = this.options.repo.ledgerPath
     return path === undefined ? view : { ...view, ledgerPath: path }
   }
@@ -160,7 +166,9 @@ export class PaperService {
   }
 
   async account(): Promise<AccountView> {
-    return this.viewOf(await this.sync())
+    const state = await this.sync()
+    await this.classifyHeldFunds(state)
+    return this.viewOf(state)
   }
 
   /** Open the account on first use, through the store transaction. */
@@ -181,6 +189,41 @@ export class PaperService {
     // The cache is read once; views resolve names synchronously afterwards.
     await this.options.directory?.prime()
     return state
+  }
+
+  /**
+   * Learn which held funds are money-market so their row can explain why the
+   * floating P&L excludes yield. This is display metadata only: looked up once
+   * per symbol, never on the tick path, and never allowed to slow a zero-fund
+   * account with an upstream call.
+   */
+  private async classifyHeldFunds(state: AccountState): Promise<void> {
+    const lookup = this.options.data.moneyMarketFunds
+    if (lookup === undefined) return
+    const pending = Object.keys(state.positions).filter(symbol =>
+      !this.moneyMarketSymbols.has(symbol) && !this.otherFundSymbols.has(symbol))
+    if (pending.length === 0) return
+    const now = this.now().getTime()
+    if (now < this.fundKindRetryAt) return
+    let result
+    try {
+      result = await lookup.call(this.options.data, pending)
+    } catch (error) {
+      this.fundKindRetryAt = now + 60_000
+      this.options.logger?.warn(`paper-trading: fund classification failed: ${String(error)}`)
+      return
+    }
+    if (result.state !== 'ok') {
+      this.fundKindRetryAt = now + 60_000
+      return
+    }
+    for (const symbol of result.moneyMarket) {
+      this.moneyMarketSymbols.add(symbol)
+      this.otherFundSymbols.delete(symbol)
+    }
+    for (const symbol of pending) {
+      if (!result.moneyMarket.includes(symbol)) this.otherFundSymbols.add(symbol)
+    }
   }
 
   private async tradeDateForNow(): Promise<string> {
@@ -361,6 +404,10 @@ export class PaperService {
       fromDate: previousCursor[position.symbol] ?? addDays(previous.date, -1),
     }))
     const result = await this.options.data.fundAccruals(requests, toDate)
+    for (const symbol of result.moneyMarket) {
+      this.moneyMarketSymbols.add(symbol)
+      this.otherFundSymbols.delete(symbol)
+    }
     let status: 'ok' | 'skipped' = result.state === 'ok' ? 'ok' : 'skipped'
     if (result.state !== 'ok') {
       this.options.logger?.warn(`paper-trading: fund accruals incomplete for ${date}: ${result.notice ?? result.noticeCode ?? result.state}`)
@@ -1426,4 +1473,3 @@ export class PaperService {
     return equityCents(state)
   }
 }
-
