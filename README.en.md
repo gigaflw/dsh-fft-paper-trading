@@ -23,7 +23,7 @@ Open an A-share, exchange-traded fund or commodity futures account in DeepSeek H
 
 Questions, feature requests, or just want to hear about new releases? Scan the WeChat group QR code (the code is refreshed whenever the group changes):
 
-<img src="https://raw.githubusercontent.com/FTShare-Lab/dsh-plugin-fft-bundle/dev/assets/community-wechat-20261214.png" width="200" alt="Scan to join the WeChat group">
+<img src="https://raw.githubusercontent.com/FTShare-Lab/dsh-plugin-fft-bundle/dev/assets/community-wechat-20261221.png" width="200" alt="Scan to join the WeChat group">
 
 ## Features
 
