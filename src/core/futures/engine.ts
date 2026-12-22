@@ -12,7 +12,15 @@
 
 import type { FuturesDraft, FuturesPhase } from '../../futures-contract.js'
 import { amountCents, quantizePrice } from './money.js'
-import { computeFuturesFees, feeSnapshotFor, feesFromSnapshot, type FeeSnapshot } from './fees.js'
+import {
+  closeFeeSnapshot,
+  computeFuturesFees,
+  computeSnapshotFees,
+  feeSnapshotFor,
+  feeSnapshotOf,
+  feesFromSnapshot,
+  type FeeSnapshot,
+} from './fees.js'
 import {
   marginCentsFor,
   marginRateFor,
@@ -147,16 +155,23 @@ export interface OrderInput {
   tradeDaysToDeList?: number
 }
 
-function settlementSnapshot(input: OrderInput, position: FuturesPosition | undefined, settings: FuturesSettings): FeeSnapshot {
-  if (input.settle !== undefined) return feeSnapshotFor(input.settle, settings)
-  if (position !== undefined) {
-    return {
-      feePerLotCents: position.feePerLotCents,
-      closeTodayFeePerLotCents: position.closeTodayFeePerLotCents,
-      source: position.feeSource,
-    }
+function settlementSnapshot(
+  input: OrderInput,
+  offset: FuturesDraft['offset'],
+  position: FuturesPosition | undefined,
+  settings: FuturesSettings,
+): FeeSnapshot {
+  if (offset === 'close' && position !== undefined) {
+    return closeFeeSnapshot(input.settle, feeSnapshotOf(position), settings)
   }
-  return feeSnapshotFor(undefined, settings)
+  return feeSnapshotFor(input.settle, settings)
+}
+
+function snapshotRates(snapshot: FeeSnapshot): { feeRate?: number; closeTodayFeeRate?: number } {
+  return {
+    ...(snapshot.feeRate === undefined ? {} : { feeRate: snapshot.feeRate }),
+    ...(snapshot.closeTodayFeeRate === undefined ? {} : { closeTodayFeeRate: snapshot.closeTodayFeeRate }),
+  }
 }
 
 function limitCrossed(buy: boolean, last: number, limit: number): boolean {
@@ -201,7 +216,7 @@ export function submit(
   const resolvedRate = offset === 'open'
     ? marginRateFor({ limit: input.limit, settle: input.settle, contract, settings: working.settings }).rate
     : position?.marginRate
-  const snapshot = settlementSnapshot(input, position, working.settings)
+  const snapshot = settlementSnapshot(input, offset, position, working.settings)
   const orderId = `ord-${input.tradeDate}-${working.lastSeq + 1}`
   const order: FuturesOrder = {
     id: orderId,
@@ -226,6 +241,7 @@ export function submit(
     deListDate: contract?.deListDate ?? position?.deListDate,
     feePerLotCents: snapshot.feePerLotCents,
     closeTodayFeePerLotCents: snapshot.closeTodayFeePerLotCents,
+    ...snapshotRates(snapshot),
     feeSource: snapshot.source,
   }
 
@@ -287,7 +303,14 @@ export function submit(
       return finishPending()
     }
     const margin = marginCentsFor(fillPrice, multiplier, qty, resolvedRate)
-    const fee = computeFuturesFees({ offset: 'open', qty, settle: input.settle, settings: working.settings })
+    const fee = computeFuturesFees({
+      offset: 'open',
+      qty,
+      settle: input.settle,
+      price: fillPrice,
+      multiplier,
+      settings: working.settings,
+    })
     warnings.push(...fee.warnings)
     const required = margin + fee.feesCents
     if (working.cashCents < required) {
@@ -313,6 +336,7 @@ export function submit(
       feeSource: fee.source,
       feePerLotCents: snapshot.feePerLotCents,
       closeTodayFeePerLotCents: snapshot.closeTodayFeePerLotCents,
+      ...snapshotRates(snapshot),
       marginRate: resolvedRate,
       deListDate: order.deListDate,
       ts,
@@ -343,15 +367,12 @@ export function submit(
   const fillPrice = order.type === 'market'
     ? reference
     : quantizePrice(buy ? Math.min(order.limitPrice ?? reference, reference) : Math.max(order.limitPrice ?? reference, reference), tickSize)
-  const closeFeeSettle = input.settle ?? {
-    feePerLotCents: position.feePerLotCents,
-    closeTodayFeePerLotCents: position.closeTodayFeePerLotCents,
-  }
-  const fee = computeFuturesFees({
+  const fee = computeSnapshotFees(snapshot, {
     offset: 'close',
     qty,
     todayQty: position.todayQty,
-    settle: closeFeeSettle,
+    price: fillPrice,
+    multiplier,
     settings: working.settings,
   })
   warnings.push(...fee.warnings)
@@ -375,8 +396,9 @@ export function submit(
     realizedPnlCents: realized,
     closedTodayQty: Math.min(qty, position.todayQty),
     feeSource: fee.source,
-    feePerLotCents: position.feePerLotCents,
-    closeTodayFeePerLotCents: position.closeTodayFeePerLotCents,
+    feePerLotCents: snapshot.feePerLotCents,
+    closeTodayFeePerLotCents: snapshot.closeTodayFeePerLotCents,
+    ...snapshotRates(snapshot),
     marginRate: position.marginRate,
     deListDate: position.deListDate,
     ts,
@@ -458,12 +480,15 @@ export function tick(state: FuturesAccountState, quotes: readonly TickQuote[], t
         notices.push(`${order.symbol} 挂单因可平不足取消`)
         continue
       }
+      const orderSnapshot = feeSnapshotOf(order)
       const fee = feesFromSnapshot(
-        { feePerLotCents: order.feePerLotCents, closeTodayFeePerLotCents: order.closeTodayFeePerLotCents, source: order.feeSource },
+        orderSnapshot,
         'close',
         order.qty,
         position.todayQty,
         working.settings,
+        price,
+        order.multiplier,
       )
       const released = Math.round((position.marginCents * order.qty) / position.qty)
       const realized = realizedPnlCents(position.side, position.avgPrice, price, order.multiplier, order.qty)
@@ -491,6 +516,7 @@ export function tick(state: FuturesAccountState, quotes: readonly TickQuote[], t
             feeSource: order.feeSource,
             feePerLotCents: order.feePerLotCents,
             closeTodayFeePerLotCents: order.closeTodayFeePerLotCents,
+            ...snapshotRates(orderSnapshot),
             marginRate: position.marginRate,
             deListDate: position.deListDate,
             ts,
@@ -508,12 +534,15 @@ export function tick(state: FuturesAccountState, quotes: readonly TickQuote[], t
       continue
     }
     const margin = marginCentsFor(price, order.multiplier, order.qty, rate)
+    const orderSnapshot = feeSnapshotOf(order)
     const fee = feesFromSnapshot(
-      { feePerLotCents: order.feePerLotCents, closeTodayFeePerLotCents: order.closeTodayFeePerLotCents, source: order.feeSource },
+      orderSnapshot,
       'open',
       order.qty,
       0,
       working.settings,
+      price,
+      order.multiplier,
     )
     if (working.cashCents < margin + fee) {
       append(working, events, { type: 'order.canceled', payload: { orderId: order.id, reason: 'insufficient_margin', at: ts } }, ts)
@@ -544,6 +573,7 @@ export function tick(state: FuturesAccountState, quotes: readonly TickQuote[], t
           feeSource: order.feeSource,
           feePerLotCents: order.feePerLotCents,
           closeTodayFeePerLotCents: order.closeTodayFeePerLotCents,
+          ...snapshotRates(orderSnapshot),
           marginRate: rate,
           deListDate: order.deListDate,
           ts,
@@ -637,12 +667,15 @@ export function closeDay(state: FuturesAccountState, options: DayCloseOptions): 
     }
     const quantized = quantizePrice(price, position.tickSize)
     const reason: 'risk' | 'expiry' = riskHit ? 'risk' : 'expiry'
+    const positionSnapshot = feeSnapshotOf(position)
     const fees = feesFromSnapshot(
-      { feePerLotCents: position.feePerLotCents, closeTodayFeePerLotCents: position.closeTodayFeePerLotCents, source: position.feeSource },
+      positionSnapshot,
       'close',
       position.qty,
       position.todayQty,
       working.settings,
+      quantized,
+      position.multiplier,
     )
     const released = position.marginCents
     const realized = realizedPnlCents(position.side, position.avgPrice, quantized, position.multiplier, position.qty)
@@ -673,6 +706,7 @@ export function closeDay(state: FuturesAccountState, options: DayCloseOptions): 
       deListDate: position.deListDate,
       feePerLotCents: position.feePerLotCents,
       closeTodayFeePerLotCents: position.closeTodayFeePerLotCents,
+      ...snapshotRates(positionSnapshot),
       feeSource: position.feeSource,
     }
     const fill: FuturesFill = {
@@ -695,6 +729,7 @@ export function closeDay(state: FuturesAccountState, options: DayCloseOptions): 
       feeSource: position.feeSource,
       feePerLotCents: position.feePerLotCents,
       closeTodayFeePerLotCents: position.closeTodayFeePerLotCents,
+      ...snapshotRates(positionSnapshot),
       marginRate: position.marginRate,
       deListDate: position.deListDate,
       ts: liquidatedAt,

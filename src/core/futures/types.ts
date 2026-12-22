@@ -59,6 +59,14 @@ export interface SettleInput {
   feePerLotCents?: number
   closeTodayFeePerLotCents?: number
   longMarginRate?: number
+  /**
+   * Ad-valorem fee for open / close-yesterday as a decimal fraction of
+   * notional (0.0001 = 0.01%). Takes precedence over `feePerLotCents`.
+   * The data adapter owns the upstream unit normalization.
+   */
+  feeRate?: number
+  /** Ad-valorem close-today fee as a decimal fraction of notional. */
+  closeTodayFeeRate?: number
 }
 
 export type FeeSource = 'exchange' | 'default'
@@ -87,6 +95,9 @@ export interface FuturesPosition {
   /** Fee rates captured at open so a settlement can still charge them. */
   feePerLotCents: number
   closeTodayFeePerLotCents: number
+  /** Decimal notional rates when the exchange charges ad valorem. */
+  feeRate?: number
+  closeTodayFeeRate?: number
   feeSource: FeeSource
 }
 
@@ -136,6 +147,8 @@ export interface FuturesOrder {
   deListDate?: string
   feePerLotCents: number
   closeTodayFeePerLotCents: number
+  feeRate?: number
+  closeTodayFeeRate?: number
   feeSource: FeeSource
 }
 
@@ -161,6 +174,8 @@ export interface FuturesFill {
   feeSource: FeeSource
   feePerLotCents: number
   closeTodayFeePerLotCents: number
+  feeRate?: number
+  closeTodayFeeRate?: number
   marginRate?: number
   deListDate?: string
   ts: string

@@ -109,6 +109,8 @@ function applyFill(state: FuturesAccountState, fill: FuturesFill): void {
       openedAt: existing?.openedAt ?? fill.ts,
       feePerLotCents: fill.feePerLotCents,
       closeTodayFeePerLotCents: fill.closeTodayFeePerLotCents,
+      ...(fill.feeRate === undefined ? {} : { feeRate: fill.feeRate }),
+      ...(fill.closeTodayFeeRate === undefined ? {} : { closeTodayFeeRate: fill.closeTodayFeeRate }),
       feeSource: fill.feeSource,
     }
     state.positions[key] = position

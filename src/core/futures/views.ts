@@ -25,7 +25,7 @@ import type {
 } from '../../futures-contract.js'
 import { daysBetween, tradeDateOf } from '../calendar.js'
 import { amountCents, quantizePrice } from './money.js'
-import { computeFuturesFees } from './fees.js'
+import { closeFeeSnapshot, computeFuturesFees, computeSnapshotFees, feeSnapshotOf } from './fees.js'
 import {
   marginCentsFor,
   marginRateFor,
@@ -290,16 +290,27 @@ export function previewOrder(input: PreviewInput): FuturesPreviewView {
       : quantizePrice(buy ? Math.min(limitPrice, last) : Math.max(limitPrice, last), tickSize)
   }
 
-  const feeSettle: SettleInput | undefined = input.settle ?? (position === undefined
-    ? undefined
-    : { feePerLotCents: position.feePerLotCents, closeTodayFeePerLotCents: position.closeTodayFeePerLotCents })
-  const fees = computeFuturesFees({
-    offset,
-    qty,
-    todayQty: position?.todayQty ?? 0,
-    settle: feeSettle,
-    settings: state.settings,
-  })
+  const fees = offset === 'close' && position !== undefined
+    ? computeSnapshotFees(
+        closeFeeSnapshot(input.settle, feeSnapshotOf(position), state.settings),
+        {
+          offset,
+          qty,
+          todayQty: position.todayQty,
+          price,
+          multiplier,
+          settings: state.settings,
+        },
+      )
+    : computeFuturesFees({
+        offset,
+        qty,
+        todayQty: position?.todayQty ?? 0,
+        settle: input.settle,
+        price,
+        multiplier,
+        settings: state.settings,
+      })
   warnings.push(...fees.warnings)
 
   const rate = offset === 'open'

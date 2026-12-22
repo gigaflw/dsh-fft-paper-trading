@@ -597,3 +597,117 @@ test('service: a failed contract refresh backs off instead of retrying every tic
     await close(subject)
   }
 })
+
+test('ad-valorem fees follow the actual fill price for resting orders and forced liquidation', async () => {
+  const resting = setup('futures-advalorem-resting')
+  try {
+    resting.data.settleMap.set(SYMBOL, {
+      symbol: SYMBOL,
+      feePerLotCents: 0,
+      closeTodayFeePerLotCents: 0,
+      longMarginRate: 0.09,
+      feeRate: 0.1,
+      closeTodayFeeRate: 0.05,
+    })
+    // The quote at placement is 3200, so the old code froze 3.20 yuan per lot.
+    const placed = await resting.service.place(draft({ type: 'limit', limitPrice: 3100 }), 'rate-resting')
+    assert.equal(placed.status, 'pending')
+    resting.data.setQuote(3100)
+    const tick = await resting.service.tick()
+    assert.equal(tick.filled.length, 1)
+    const trades = await resting.service.trades()
+    // Fill notional is 3100 * 10 * 1 = 31,000 yuan; 0.1‰ of it is 3.10 yuan.
+    assert.equal(trades[0].feesCents, 310, JSON.stringify(trades[0]))
+    const state = await resting.repo.current()
+    const position = state.positions[`${SYMBOL}|long`]
+    assert.equal(position.feeRate, 0.0001, 'the position stores the normalized fraction, not a frozen estimate')
+  } finally {
+    await close(resting)
+  }
+
+  const liquidation = setup('futures-advalorem-liquidation')
+  try {
+    liquidation.data.settleMap.set(SYMBOL, {
+      symbol: SYMBOL,
+      feePerLotCents: 0,
+      closeTodayFeePerLotCents: 0,
+      longMarginRate: 0.09,
+      feeRate: 0.1,
+      closeTodayFeeRate: 0.1,
+    })
+    const opened = await liquidation.service.place(draft({ qty: 300 }), 'rate-open')
+    assert.equal(opened.status, 'filled')
+    assert.equal(opened.feesCents, 300 * 320)
+    liquidation.data.closeMap.set(SYMBOL, 3170)
+    liquidation.setNow(clockAt(DATE1, SETTLEMENT + 5))
+    const settled = await liquidation.service.tick()
+    assert.ok(settled.notices.some(notice => notice.includes('强平')))
+    const orders = await liquidation.service.orders()
+    const forced = orders.find(order => order.id.startsWith('liq-'))
+    assert.ok(forced)
+    // Forced close settles at 3170: 3170 * 10 * 300 * 0.1‰ * 100 = 95,100 cents,
+    // not the 96,000 cents a per-lot snapshot taken at 3200 would charge.
+    assert.equal(forced.feesCents, 95_100)
+  } finally {
+    await close(liquidation)
+  }
+})
+
+test('manual close keeps the position fee snapshot when live settle parameters omit fees', async () => {
+  const today = setup('futures-fee-snapshot-today')
+  try {
+    await today.service.place(draft(), 'open')
+    today.data.settleMap.set(SYMBOL, { symbol: SYMBOL, settle: 3200, longMarginRate: 0.09 })
+    const preview = await today.service.preview(draft({ offset: 'close' }))
+    assert.equal(preview.feesCents, 600)
+    assert.ok(!preview.warnings.some(text => text.includes('交易所手续费参数缺失')), preview.warnings.join('；'))
+    const closed = await today.service.place(draft({ offset: 'close' }), 'close')
+    assert.equal(closed.status, 'filled')
+    assert.equal(closed.feesCents, 600)
+  } finally {
+    await close(today)
+  }
+
+  const overnight = setup('futures-fee-snapshot-overnight')
+  try {
+    await overnight.service.place(draft(), 'open')
+    overnight.setNow(clockAt(DATE2, AM))
+    await overnight.service.account()
+    overnight.data.settleMap.set(SYMBOL, { symbol: SYMBOL, settle: 3200, longMarginRate: 0.09 })
+    const preview = await overnight.service.preview(draft({ offset: 'close' }))
+    assert.equal(preview.feesCents, 300)
+    assert.ok(!preview.warnings.some(text => text.includes('交易所手续费参数缺失')), preview.warnings.join('；'))
+    const closed = await overnight.service.place(draft({ offset: 'close' }), 'close')
+    assert.equal(closed.status, 'filled')
+    assert.equal(closed.feesCents, 300)
+  } finally {
+    await close(overnight)
+  }
+})
+
+test('ad-valorem close keeps the position rate and applies it to the close price when live fees vanish', async () => {
+  const subject = setup('futures-advalorem-snapshot-close')
+  try {
+    subject.data.settleMap.set(SYMBOL, {
+      symbol: SYMBOL,
+      feePerLotCents: 0,
+      closeTodayFeePerLotCents: 0,
+      longMarginRate: 0.09,
+      feeRate: 0.1,
+      closeTodayFeeRate: 0.05,
+    })
+    const opened = await subject.service.place(draft(), 'rate-open')
+    assert.equal(opened.feesCents, 320)
+    subject.data.setQuote(3300)
+    subject.data.settleMap.set(SYMBOL, { symbol: SYMBOL, settle: 3200, longMarginRate: 0.09 })
+    const preview = await subject.service.preview(draft({ offset: 'close' }))
+    // Close-today rate 0.05‰ on 3300 * 10 = 1.65 yuan.
+    assert.equal(preview.feesCents, 165)
+    assert.ok(!preview.warnings.some(text => text.includes('交易所手续费参数缺失')), preview.warnings.join('；'))
+    const closed = await subject.service.place(draft({ offset: 'close' }), 'rate-close')
+    assert.equal(closed.status, 'filled')
+    assert.equal(closed.feesCents, 165)
+  } finally {
+    await close(subject)
+  }
+})

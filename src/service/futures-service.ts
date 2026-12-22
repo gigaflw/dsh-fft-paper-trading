@@ -148,11 +148,14 @@ interface PlaceOutcome {
 
 type CancelOutcome = { missing?: boolean; notPending?: boolean; blocked?: boolean }
 
-interface SettleParams extends SettleInput {
-  /** Ad-valorem fee, used only when the per-lot fee is missing or zero. */
-  feeRate?: number
-  /** Close-today ad-valorem fee in the same unit as `feeRate`. */
-  closeTodayFeeRate?: number
+interface SettleParams {
+  feePerLotCents?: number
+  closeTodayFeePerLotCents?: number
+  longMarginRate?: number
+  /** Raw upstream ad-valorem fee, used only when the per-lot fee is missing or zero. */
+  rawFeeRate?: number
+  /** Raw close-today ad-valorem fee in the same upstream unit as `rawFeeRate`. */
+  rawCloseTodayFeeRate?: number
 }
 
 interface SymbolData {
@@ -519,8 +522,8 @@ export class FuturesService {
         feePerLotCents: row.feePerLotCents,
         closeTodayFeePerLotCents: row.closeTodayFeePerLotCents,
         longMarginRate: row.longMarginRate,
-        feeRate: row.feeRate,
-        closeTodayFeeRate: row.closeTodayFeeRate,
+        rawFeeRate: row.feeRate,
+        rawCloseTodayFeeRate: row.closeTodayFeeRate,
       })
     }
     return { state: result.state, settles, notice: result.notice, ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) }
@@ -632,13 +635,18 @@ export class FuturesService {
     }
     const tradeDaysToDeList = await this.tradeDaysToDeList(state.tradeDate, contract)
     const quote = quoteResult.quotes.get(symbol)
-    let settle: SettleInput | undefined = settleResult.settles.get(symbol)
     // Some exchanges (e.g. RB on SHFE) publish `trading_fee = 0` plus an
-    // ad-valorem `trading_fee_rate`. The per-lot fee is a snapshot, so convert
-    // the rate with the current price; callers see a normal per-lot fee.
+    // ad-valorem `trading_fee_rate`. Normalize the upstream unit to a decimal
+    // fraction here; the engine applies it to the actual fill's turnover. The
+    // per-lot field is only a current-price estimate for display and max-lot.
     const params = settleResult.settles.get(symbol)
-    const toPerLot = (rate: number | undefined): number | undefined => {
-      if (quote === undefined || contract === undefined) return undefined
+    let settle: SettleInput | undefined = params === undefined ? undefined : {
+      feePerLotCents: params.feePerLotCents,
+      closeTodayFeePerLotCents: params.closeTodayFeePerLotCents,
+      longMarginRate: params.longMarginRate,
+    }
+    const toFraction = (rate: number | undefined): number | undefined => {
+      if (contract === undefined) return undefined
       if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return undefined
       // The upstream rate unit differs by exchange: SHFE/INE publish per-mille
       // (RB 0.1 = 0.1‰), DCE/GFEX per-10,000 (iron ore 1 = 1‱). Treating DCE
@@ -650,21 +658,36 @@ export class FuturesService {
       // 10, which would be 1% if read as a rate; INE offset_today_fee can be
       // yuan/lot). Refuse implausible values instead of inventing a fee.
       if (fraction > 0.0005) return undefined
+      return fraction
+    }
+    const toEstimate = (fraction: number | undefined): number | undefined => {
+      if (fraction === undefined || quote === undefined || contract === undefined) return undefined
       return Math.max(1, Math.round(quote.last * contract.multiplier * 100 * fraction))
     }
-    const rate = params?.feeRate
+    const rate = params?.rawFeeRate
     if (settle !== undefined && (settle.feePerLotCents === undefined || settle.feePerLotCents === 0)) {
-      const perLotCents = toPerLot(rate)
-      if (perLotCents !== undefined) {
-        const closePerLot = toPerLot(params?.closeTodayFeeRate)
+      const fraction = toFraction(rate)
+      if (fraction !== undefined) {
+        const closeFraction = toFraction(params?.rawCloseTodayFeeRate)
+        const perLotCents = toEstimate(fraction)
+        const closePerLot = toEstimate(closeFraction)
         settle = {
           ...settle,
-          feePerLotCents: perLotCents,
-          ...(closePerLot === undefined ? {} : { closeTodayFeePerLotCents: closePerLot }),
+          feePerLotCents: perLotCents ?? 0,
+          // For an ad-valorem contract the raw close-today column carries a
+          // rate, not a per-lot amount, so never let a stale per-lot number
+          // override the rate path.
+          closeTodayFeePerLotCents: closePerLot,
+          feeRate: fraction,
+          ...(closeFraction === undefined ? {} : { closeTodayFeeRate: closeFraction }),
         }
-        warnings.push(closePerLot === undefined
-          ? `该合约按成交额计费，按 ${(perLotCents / 100).toFixed(2)} 元/手估算`
-          : `该合约按成交额计费，开仓约 ${(perLotCents / 100).toFixed(2)} 元/手、平今约 ${(closePerLot / 100).toFixed(2)} 元/手`)
+        if (perLotCents === undefined) {
+          warnings.push('该合约按成交额计费，手续费按成交额 × 费率计算')
+        } else {
+          warnings.push(closePerLot === undefined
+            ? `该合约按成交额计费，按 ${(perLotCents / 100).toFixed(2)} 元/手估算`
+            : `该合约按成交额计费，开仓约 ${(perLotCents / 100).toFixed(2)} 元/手、平今约 ${(closePerLot / 100).toFixed(2)} 元/手`)
+        }
       } else if (typeof rate === 'number' && rate > 0) {
         // The upstream value is not a usable rate (unit mismatch). Stay honest:
         // use the configured fallback (0 by default) and explain why.
@@ -995,4 +1018,3 @@ export class FuturesService {
     return this.ledgerAdmin().cashAmountCents(amount)
   }
 }
-

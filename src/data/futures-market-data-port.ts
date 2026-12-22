@@ -48,14 +48,15 @@ export interface FuturesRawSettle {
   closeTodayFeePerLotCents?: number
   /**
    * Ad-valorem exchange fee (`trading_fee_rate`). Published as a per-mille
-   * number by some exchanges (RB `0.1` means 0.1‰); the service turns it into
-   * a per-lot fee when the per-lot value is missing or zero.
+   * number by some exchanges (RB `0.1` means 0.1‰). When the per-lot value is
+   * missing or zero, the service normalizes it to a decimal fraction and the
+   * engine applies it to the actual fill's turnover.
    */
   feeRate?: number
   /**
    * Close-today ad-valorem fee (`offset_today_fee` on an ad-valorem
    * exchange). Set instead of `closeTodayFeePerLotCents` so the service can
-   * convert it with the same unit as `feeRate`.
+   * normalize it with the same unit as `feeRate`.
    */
   closeTodayFeeRate?: number
 }
