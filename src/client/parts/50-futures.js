@@ -62,19 +62,27 @@
         return () => { alive.current = false }
       }, [])
 
+      const accountScope = useRef(null)
+      /** Futures RPCs carry the selected account; global endpoints never do. */
+      const request = useCallback((endpoint, payload, account) => {
+        const target = account === undefined ? accountScope.current : account
+        return rpc(endpoint, payload, endpoint.startsWith('futures/') ? target : undefined)
+      }, [])
+
       const loadAll = useCallback(async (quiet = false, reviewPeriod = periodRef.current) => {
         const seq = ++loadAllSeq.current
         const requestedPeriod = reviewPeriod
+        const account = accountScope.current
         try {
           const [nextAccount, nextStatus, nextPositions, nextOrders, nextDataSource] = await Promise.all([
-            rpc('futures/account/get'),
-            rpc('futures/status'),
-            rpc('futures/positions'),
-            rpc('futures/orders'),
+            request('futures/account/get'),
+            request('futures/status'),
+            request('futures/positions'),
+            request('futures/orders'),
             rpc('market/data-source'),
           ])
           if (!alive.current) return null
-          if (seq === loadAllSeq.current) {
+          if (seq === loadAllSeq.current && accountScope.current === account) {
             setAccount(nextAccount)
             setStatus(nextStatus)
             setPositions(nextPositions)
@@ -88,26 +96,25 @@
           if (alive.current && seq === loadAllSeq.current) reportError('refresh', cause)
           return null
         }
-      }, [clearError])
-
-      useEffect(() => { loadAll() }, [loadAll])
+      }, [clearError, request])
 
       const loadReview = useCallback(async (key = period) => {
         const seq = ++reviewSeq.current
+        const account = accountScope.current
         try {
           const [next, nextCash] = await Promise.all([
-            rpc('futures/review', { period: key }),
-            rpc('futures/cash/flow'),
+            request('futures/review', { period: key }),
+            request('futures/cash/flow'),
           ])
-          if (alive.current && seq === reviewSeq.current && key === periodRef.current) {
+          if (alive.current && seq === reviewSeq.current && key === periodRef.current && accountScope.current === account) {
             setReview(next)
             setCashFlow(nextCash)
             clearError('review')
           }
         } catch (cause) {
-          if (alive.current && seq === reviewSeq.current && key === periodRef.current) reportError('review', cause)
+          if (alive.current && seq === reviewSeq.current && key === periodRef.current && accountScope.current === account) reportError('review', cause)
         }
-      }, [clearError])
+      }, [clearError, request])
 
       useEffect(() => {
         if (tab === 'review') void loadReview()
@@ -129,26 +136,29 @@
 
       const fetchQuote = useCallback(async symbol => {
         const seq = ++quoteSeq.current
+        const account = accountScope.current
         try {
-          const result = await rpc('futures/quote', { symbols: [symbol] })
+          const result = await request('futures/quote', { symbols: [symbol] })
           // A slower quote for a previously selected contract must not paint
           // over the one the user is looking at now.
-          if (!alive.current || seq !== quoteSeq.current) return
+          if (!alive.current || seq !== quoteSeq.current || accountScope.current !== account) return
           const nextQuote = result.quotes[0] ?? null
           setQuote(nextQuote)
           setQuoteNotice(nextQuote === null ? (result.notice ?? '取不到行情，可手填参考价') : (result.notice ?? ''))
         } catch {
-          if (!alive.current || seq !== quoteSeq.current) return
+          if (!alive.current || seq !== quoteSeq.current || accountScope.current !== account) return
           setQuote(null)
           setQuoteNotice('取不到行情，可手填参考价')
         }
-      }, [])
+      }, [request])
 
       // The host scheduler settles; this is the visible-panel extra trigger.
       const poll = useCallback(async () => {
         try {
-          const tick = await rpc('futures/tick')
-          if (!alive.current) return
+          if (accountScope.current === null) return
+          const account = accountScope.current
+          const tick = await request('futures/tick')
+          if (!alive.current || accountScope.current !== account) return
           if (tick.filled.length > 0) setNotice(`成交 ${tick.filled.length} 笔`)
           if (tick.notices.length > 0) setNotice(tick.notices.join('；'))
           await loadAll(true)
@@ -170,7 +180,7 @@
         } catch {
           // Polling failures stay silent; the manual refresh shows the error.
         }
-      }, [loadAll, contract, fetchQuote, tab, loadReview])
+      }, [loadAll, contract, fetchQuote, tab, loadReview, request])
 
       useVisiblePolling(poll)
 
@@ -181,7 +191,7 @@
           const payload = { limit: 20 }
           if (searchQuery.trim() !== '') payload.query = searchQuery.trim()
           if (refresh) payload.refresh = true
-          const result = await rpc('futures/contracts', payload)
+          const result = await request('futures/contracts', payload)
           if (!alive.current || seq !== contractSeq.current) return
           setContracts(result.contracts ?? [])
           setContractNotice(result.notice ?? '')
@@ -191,7 +201,7 @@
         } finally {
           if (alive.current && seq === contractSeq.current) setSearching(false)
         }
-      }, [searchQuery, clearError])
+      }, [searchQuery, clearError, request])
 
       const selectContract = useCallback(next => {
         setContract(next)
@@ -265,21 +275,22 @@
         }
         setPreviewState('loading')
         const timer = setTimeout(() => {
-          rpc('futures/preview', draft)
+          const account = accountScope.current
+          request('futures/preview', draft)
             .then(result => {
-              if (!alive.current || seq !== previewSeq.current) return
+              if (!alive.current || seq !== previewSeq.current || accountScope.current !== account) return
               setPreview(result)
               setPreviewError('')
               setPreviewState('ready')
             })
             .catch(cause => {
-              if (!alive.current || seq !== previewSeq.current) return
+              if (!alive.current || seq !== previewSeq.current || accountScope.current !== account) return
               setPreviewError(errorOf(cause).text)
               setPreviewState('error')
             })
         }, 300)
         return () => clearTimeout(timer)
-      }, [previewDraft, previewNonce])
+      }, [previewDraft, previewNonce, request])
 
       const pending = useMemo(() => orders.filter(order => order.status === 'pending'), [orders])
       const history = useMemo(() => orders.filter(order => order.status !== 'pending'), [orders])
@@ -316,7 +327,8 @@
       const submitHard = submitReason !== '' && !SUBMIT_SOFT_REASONS.has(submitReason)
 
       const doSubmit = useCallback(async () => {
-        if (submitReason !== '' || submitting.current) return
+        const account = accountScope.current
+        if (account === null || accountLockedRef.current || submitReason !== '' || submitting.current) return
         submitting.current = true
         setBusy(true)
         setReceipt(null)
@@ -329,12 +341,15 @@
               id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             }
           }
-          const order = await rpc('futures/order', { draft: current, requestId: placeKey.current.id })
+          const order = await request('futures/order', { draft: current, requestId: placeKey.current.id })
+          if (accountScope.current !== account) return
           const snapshot = await loadAll(true)
+          if (accountScope.current !== account) return
           setReceipt({ order, cash: snapshot === null ? undefined : snapshot.account.cash })
           placeKey.current = { key: '', id: '' }
           setPreviewNonce(value => value + 1)
         } catch (cause) {
+          if (accountScope.current !== account) return
           setReceipt({ failure: errorOf(cause) })
         } finally {
           submitting.current = false
@@ -343,16 +358,19 @@
       }, [submitReason, futuresDraft, loadAll])
 
       const cancel = useCallback(async orderId => {
+        const account = accountScope.current
         setBusy(true)
         try {
-          await rpc('futures/cancel', { orderId })
+          await request('futures/cancel', { orderId })
+          if (accountScope.current !== account) return
           clearError('order')
           await loadAll(true)
         } catch (cause) {
+          if (accountScope.current !== account) return
           if (cause && (cause.code === 'ORDER_NOT_PENDING' || cause.code === 'ORDER_NOT_FOUND')) {
             setNotice('订单已结束，列表已刷新')
             clearError('order')
-            await loadAll(true)
+            if (accountScope.current === account) await loadAll(true)
           } else {
             reportError('order', cause)
           }
@@ -371,8 +389,10 @@
       }, [account])
 
       const exportLedger = useCallback(async () => {
+        const account = accountScope.current
         try {
-          const result = await rpc('futures/account/export')
+          const result = await request('futures/account/export')
+          if (accountScope.current !== account) return
           if (!result.exists || !result.content) {
             setNotice(result.notice ?? '账本文件尚未创建')
             return
@@ -389,6 +409,7 @@
           clearError('export')
           setNotice(`已导出期货账本：${result.path}`)
         } catch (cause) {
+          if (accountScope.current !== account) return
           reportError('export', cause)
         }
       }, [clearError])
@@ -406,10 +427,13 @@
       }, [loadAll, loadReview, tab, contract, fetchQuote])
 
       const reset = useCallback(async () => {
+        const account = accountScope.current
         if (!window.confirm('重置期货模拟账户？持仓与挂单会清空；当前账本会先备份，可在备份里找回。')) return
         setBusy(true)
         try {
-          setAccount(await rpc('futures/account/reset', { confirm: true }))
+          const next = await request('futures/account/reset', { confirm: true })
+          if (accountScope.current !== account) return
+          setAccount(next)
           setPreview(null)
           setReceipt(null)
           await loadAll(true)
@@ -418,6 +442,7 @@
           clearError('reset')
           setNotice('期货账户已重置')
         } catch (cause) {
+          if (accountScope.current !== account) return
           reportError('reset', cause)
         } finally {
           setBusy(false)
@@ -430,9 +455,12 @@
         if (cents === null) return
         const amount = cents / 100
         const depositing = cashSide === 'deposit'
+        const account = accountScope.current
         setBusy(true)
         try {
-          setAccount(await rpc(depositing ? 'futures/account/deposit' : 'futures/account/withdraw', { amount }))
+          const next = await request(depositing ? 'futures/account/deposit' : 'futures/account/withdraw', { amount })
+          if (accountScope.current !== account) return
+          setAccount(next)
           await loadAll(true)
           if (tab === 'review') await loadReview(periodRef.current)
           setPreviewNonce(value => value + 1)
@@ -441,11 +469,62 @@
           clearError('cash')
           setNotice(depositing ? `已注资 ${money(amount)}` : `已提款 ${money(amount)}`)
         } catch (cause) {
+          if (accountScope.current !== account) return
           reportError('cash', cause)
         } finally {
           setBusy(false)
         }
       }, [cashAmount, cashSide, loadAll, loadReview, tab, clearError])
+
+      /** Per-account view state cleared before another ledger is loaded. */
+      const clearAccountView = useCallback(() => {
+        setError(null)
+        setNotice('')
+        setAccount(null)
+        setBusy(false)
+        submitting.current = false
+        placeKey.current = { key: '', id: '' }
+        setStatus(null)
+        setPositions([])
+        setOrders([])
+        setReview(null)
+        setCashFlow([])
+        setPreview(null)
+        setPreviewState('idle')
+        setPreviewError('')
+        setQuote(null)
+        setQuoteNotice('')
+        setReceipt(null)
+        setCashOpen(false)
+        setCashAmount('')
+        quoteSeq.current += 1
+        reviewSeq.current += 1
+        loadAllSeq.current += 1
+        previewSeq.current += 1
+        lastTicketRefresh.current = 0
+        setPreviewNonce(value => value + 1)
+      }, [])
+
+      const registry = useAccountRegistry({
+        kind: 'futures',
+        scope: accountScope,
+        request,
+        tab,
+        loadAll,
+        loadReviewDetail: loadReview,
+        clearView: clearAccountView,
+        setBusy,
+        onError: cause => reportError('account', cause),
+        onClear: source => clearError(source),
+        setNotice,
+      })
+      const {
+        kindAccounts: futuresAccounts, archived, currentAccountId, setCurrentAccountId, currentAccount,
+        restoreArchived, accountEditor, setAccountEditor, submitAccountEditor, runAccountAction,
+      } = registry
+      const accountLocked = currentAccount !== null && currentAccount.locked === true
+      const accountLockedRef = useRef(false)
+      accountLockedRef.current = accountLocked
 
       if (account === null) {
         return h('div', { className: 'pt-inner' },
@@ -480,7 +559,9 @@
           account, searchQuery, setSearchQuery, searchContracts, searching, contracts, contractNotice,
           contract, selectContract, form, setForm, quote: displayQuote, quoteNotice,
           preview, previewState, previewError, previewHint,
-          busy, onSubmit: doSubmit, submitReason, submitHard, receipt,
+          busy, onSubmit: doSubmit,
+          submitReason: accountLocked ? '账户已锁定，请先在账户菜单解锁' : submitReason,
+          submitHard: accountLocked ? true : submitHard, receipt,
           positions, pending, onCancel: cancel, onClose: selectPosition,
         })
         : tab === 'positions'
@@ -498,7 +579,7 @@
           h('div', null,
             h('h3', { className: 'pt-title' }, '模拟交易'),
             h('div', { className: 'pt-sub' },
-              `期货 · ${tradeDateText(account.tradeDate, status?.calendar?.source === 'fallback')} · ${status ? FUTURES_PHASE_TEXT[status.phase] : '时段未知'} · 初始 ${money(account.initialCash)}${isFiniteNumber(account.netCashFlow) && account.netCashFlow !== 0 ? ` · 净入金 ${signed(account.netCashFlow)}` : ''} · ${account.blocked ? '已锁定' : '运行中'}`,
+              `期货 · ${tradeDateText(account.tradeDate, status?.calendar?.source === 'fallback')} · ${status ? FUTURES_PHASE_TEXT[status.phase] : '时段未知'} · 初始 ${money(account.initialCash)}${isFiniteNumber(account.netCashFlow) && account.netCashFlow !== 0 ? ` · 净入金 ${signed(account.netCashFlow)}` : ''} · ${account.blocked || accountLocked ? '已锁定' : '运行中'}`,
               status && !status.canSubmit ? h('span', { className: 'pt-note' }, '（当前时段只读）') : null,
               status !== null && status !== undefined ? calendarNote(status.calendar) : null,
             ),
@@ -510,20 +591,41 @@
             ),
             h('div', { className: 'pt-row' },
               accountSwitch,
+              h(AccountPicker, {
+                accounts: futuresAccounts,
+                archived,
+                current: currentAccount,
+                onRestoreArchived: restoreArchived,
+                busy,
+                onSelect: id => setCurrentAccountId(id),
+                onCreate: () => setAccountEditor('create'),
+                onAction: runAccountAction,
+                defaultId: 'futures',
+                allowNotes: false,
+              }),
               h('button', { className: 'pt-btn', onClick: refreshAll, disabled: busy }, '刷新'),
               h('button', {
-                className: 'pt-btn', 'data-active': cashOpen, disabled: busy,
+                className: 'pt-btn', 'data-active': cashOpen, disabled: busy || accountLocked,
                 onClick: () => {
                   setError(null)
                   setCashOpen(value => !value)
                 },
               }, '资金'),
-              h('button', { className: 'pt-btn pt-btn-danger', onClick: reset, disabled: busy }, '重置'),
+              h('button', { className: 'pt-btn pt-btn-danger', onClick: reset, disabled: busy || accountLocked }, '重置'),
               h(FeedbackLink),
             ),
           ),
         ),
         h(DataBanner, { status: dataSource }),
+        accountEditor === null ? null : h(AccountEditor, {
+          key: `${accountEditor}:${currentAccountId ?? ''}`,
+          mode: accountEditor,
+          current: currentAccount,
+          busy,
+          placeholder: '例如：趋势组',
+          onCancel: () => setAccountEditor(null),
+          onSubmit: submitAccountEditor,
+        }),
         cashOpen ? h(CashPanelReveal, {
           available: account.cash,
           side: cashSide,

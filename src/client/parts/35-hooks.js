@@ -214,16 +214,14 @@
     }
 
     /**
-     * The stock account registry and the selected account.
+     * One account registry plane (stock or futures) and its selected account.
      *
      * One place applies the selection: the dashboard's scope ref stamps
      * account-scoped requests, so it is set before the reload; per-account view
      * state is cleared so nothing from the previous ledger (a preview, a
-     * receipt) survives the switch. The futures ledger is filtered out: this
-     * panel only manages stock accounts, and picking futures would fail every
-     * request.
+     * receipt) survives the switch.
      */
-    function useAccountRegistry({ scope, request, tab, loadAll, loadReviewDetail, loadCompare, clearView, setBusy, onError, onClear, setNotice, onNotes }) {
+    function useAccountRegistry({ kind = 'stock', scope, request, tab, loadAll, loadReviewDetail, loadCompare, clearView, setBusy, onError, onClear, setNotice, onNotes }) {
       const [accounts, setAccounts] = useState(null)
       const [archived, setArchived] = useState([])
       const [tickMs, setTickMs] = useState(5000)
@@ -253,19 +251,19 @@
         try {
           // The panel asks for archived entries too: it renders them in the
           // "已归档" section and needs them out of the selectable list only.
-          const view = await request('accounts/list', { kind: 'stock', includeArchived: true })
+          const view = await request('accounts/list', { kind, includeArchived: true })
           if (!alive.current) return
           const visible = view.accounts.filter(item => item.archived !== true)
           setAccounts(visible)
           setArchived(view.accounts.filter(item => item.archived === true))
           if (typeof view.tickMs === 'number' && view.tickMs > 0) setTickMs(view.tickMs)
           latest.current.onClear('account')
-          const remembered = view.currentIds?.stock ?? readCurrentAccount()
+          const remembered = view.currentIds?.[kind] ?? readCurrentAccount(kind)
           rememberedId.current = remembered
           setCurrentAccountId(previous => {
             if (previous !== null && visible.some(item => item.id === previous)) return previous
             const hit = visible.find(item => item.id === remembered)
-            return hit === undefined ? view.defaultIds.stock : hit.id
+            return hit === undefined ? view.defaultIds[kind] : hit.id
           })
         } catch {
           // Keep whatever is selected; the default account still answers.
@@ -281,17 +279,17 @@
       useEffect(() => {
         if (currentAccountId === null) return
         scope.current = currentAccountId
-        writeCurrentAccount(currentAccountId)
+        writeCurrentAccount(currentAccountId, kind)
         // Persist the pick beside the accounts: this panel's origin changes with
         // the host's port, so a browser-side memory would not survive a restart.
         if (currentAccountId !== rememberedId.current) {
           rememberedId.current = currentAccountId
-          void request('accounts/select', { kind: 'stock', id: currentAccountId }).catch(() => undefined)
+          void request('accounts/select', { kind, id: currentAccountId }).catch(() => undefined)
         }
         clearView()
         void loadAll()
-        if (tab === 'review') void loadReviewDetail()
-        if (tab === 'compare') void loadCompare()
+        if (tab === 'review' && loadReviewDetail) void loadReviewDetail()
+        if (tab === 'compare' && loadCompare) void loadCompare()
         // `tab` and `clearView` are read but not dependencies: switching tabs
         // must not re-query, and the clear callback only touches setters.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -314,6 +312,7 @@
         try {
           if (mode === 'create') {
             const created = await request('accounts/create', {
+              kind,
               name: values.name.trim(),
               ...(values.cash.trim() === '' ? {} : { initialCash: Number(values.cash) }),
             })
@@ -338,7 +337,7 @@
       const runAccountAction = useCallback(async action => {
         if (currentAccount === null) return
         if (action === 'notes') {
-          onNotes()
+          if (onNotes) onNotes()
           return
         }
         if (action === 'create' || action === 'rename') {
@@ -379,7 +378,7 @@
       }, [loadAccounts, setBusy, onError, setNotice])
 
       return {
-        accounts, archived, tickMs, stockAccounts, currentAccountId, setCurrentAccountId, currentAccount,
+        accounts, archived, tickMs, stockAccounts, kindAccounts: stockAccounts, currentAccountId, setCurrentAccountId, currentAccount,
         accountEditor, setAccountEditor, loadAccounts, restoreArchived,
         submitAccountEditor, runAccountAction,
       }

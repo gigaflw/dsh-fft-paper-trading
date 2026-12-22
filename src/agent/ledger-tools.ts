@@ -27,7 +27,7 @@ const outputSchema = {
 } as const satisfies ValueSchemaSpec
 
 const parameters = {
-  account: { type: 'string', description: '账本：stock（股票，默认）或 futures（期货）' },
+  account: { type: 'string', description: '账户名或 id；缺省或 stock 为默认股票账户，futures 为默认期货账户' },
   action: { type: 'string', description: '动作：list（列出快照）、restore（恢复快照）、backup（立即备份）' },
   name: { type: 'string', description: 'restore 时的快照文件名，取自 list 结果的 name' },
   confirm: { type: 'boolean', description: 'restore 时必须为 true' },
@@ -71,6 +71,7 @@ export interface LedgerTarget {
   service: PaperService | FuturesService
   /** Registry id of the resolved ledger, for the tool's structured output. */
   accountId: string
+  accountName?: string
 }
 
 /** Register `paper_ledger`, the recovery entry point for every ledger. */
@@ -103,20 +104,22 @@ export function registerLedgerTools(
           if (name === '') return { summary: '失败：restore 需要 name（先用 action=list 查看快照）', data: { error: 'missing name' } }
           if (input.confirm !== true) return { summary: '失败：restore 需要 confirm=true', data: { error: 'missing confirm' } }
           const view = await account.restoreLedger(name, true) as unknown as Record<string, unknown>
-          const data = { account: target.kind, accountId: target.accountId, name, view }
-          return { summary: `已恢复 ${name}\n${accountSummary(view)}`, data }
+          const data = { account: target.kind, accountId: target.accountId, ...(target.accountName === undefined ? {} : { accountName: target.accountName }), name, view }
+          return { summary: `账户「${target.accountName ?? target.accountId}」（${target.accountId}）已恢复 ${name}\n${accountSummary(view)}`, data }
         }
         if (action === 'backup') {
           const backedUp = await account.backupLedger()
           return {
-            summary: backedUp ? '已备份当前账本到 backups/' : '账本尚未创建，无需备份',
-            data: { account: target.kind, accountId: target.accountId, backedUp },
+            summary: backedUp
+              ? `账户「${target.accountName ?? target.accountId}」（${target.accountId}）已备份当前账本到 backups/`
+              : `账户「${target.accountName ?? target.accountId}」（${target.accountId}）账本尚未创建，无需备份`,
+            data: { account: target.kind, accountId: target.accountId, ...(target.accountName === undefined ? {} : { accountName: target.accountName }), backedUp },
           }
         }
         const view = await account.ledgerSnapshots()
         const restorable = view.snapshots.filter(snapshot => snapshot.valid).length
         const header = [
-          `账本 ${view.path}${futures ? '（期货）' : `（${target.accountId === 'default' ? '股票' : target.accountId}）`}`,
+          `账户「${target.accountName ?? target.accountId}」（${target.accountId}） · ${futures ? '期货' : '股票'} · 账本 ${view.path}`,
           view.blocked
             ? `已锁定 · 原因：${view.blockedReason ?? '未记录'}`
             : '账户正常',
@@ -128,7 +131,7 @@ export function registerLedgerTools(
         else lines.push('没有可恢复的快照：只能导出账本或重置账户')
         return {
           summary: lines.join('\n'),
-          data: { account: target.kind, accountId: target.accountId, ...view },
+          data: { account: target.kind, accountId: target.accountId, ...(target.accountName === undefined ? {} : { accountName: target.accountName }), ...view },
         }
       } catch (error) {
         return fail(error)

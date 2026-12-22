@@ -154,9 +154,12 @@ test('registry: create, rename, and duplicate names are allowed', async () => {
     await assert.rejects(() => registry.archive('default'), /默认账户不能归档/)
     // An explicit empty reference is a mistake, not "the default account".
     await assert.rejects(() => registry.resolve('  '), /账户名不能为空/)
-    // The futures pseudo-account is fixed: renaming it would not change any
-    // panel, and archiving it is already refused.
-    await assert.rejects(() => registry.rename('futures', '第二期货'), /期货账户名称固定/)
+    // The default futures account can be renamed (its id never moves), while
+    // archiving it stays refused like the stock default.
+    const renamedFutures = await registry.rename('futures', '第二期货')
+    assert.equal(renamedFutures.id, 'futures')
+    assert.equal(renamedFutures.name, '第二期货')
+    await assert.rejects(() => registry.archive('futures'), /默认账户不能归档/)
   })
 })
 
@@ -384,10 +387,12 @@ test('host: one route serves every account by id or name', async () => {
       const stockOnly = await call('accounts/list', { kind: 'stock' })
       assert.deepEqual(stockOnly.value.accounts.map(item => item.id), ['default'])
       assert.equal(listed.value.defaultIds.stock, 'default')
-      // v1 only creates stock accounts: a futures entry would be a dead end.
+      // Futures accounts are real ledgers too, with the default starting cash.
       const futures = await call('accounts/create', { name: '第二期货', kind: 'futures' })
-      assert.equal(futures.ok, false)
-      assert.match(futures.error.message, /只支持新建股票账户/)
+      assert.equal(futures.ok, true)
+      assert.match(futures.value.id, /^fut-/)
+      assert.equal(futures.value.kind, 'futures')
+      assert.equal(futures.value.initialCashCents, 100_000_000)
       // Create a second stock account with its own starting cash.
       const created = await call('accounts/create', { name: '价值组', initialCash: 500_000 })
       assert.equal(created.ok, true)

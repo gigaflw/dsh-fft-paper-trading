@@ -6,7 +6,7 @@
 import type { EquityPoint } from './domain.js'
 import type { PaperSettingsDefaults } from './common.js'
 
-/** Asset families that own their own ledger. v1 only grows `stock`. */
+/** Asset families that own their own ledger; both support multiple accounts. */
 export type AccountKind = 'stock' | 'futures'
 
 /**

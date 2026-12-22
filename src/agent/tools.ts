@@ -11,27 +11,15 @@
  * @module @dsh-ft/dsh-fft-paper-trading/agent/tools
  */
 
-import type { ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineJsonTool as defineTool } from './json-tools.js'
+import { accountOf, commonParam, required, toolBase, type ToolsLike } from './tool-shared.js'
 import type { OrderDraft } from '../contract.js'
 import type { PaperService } from '../service/paper-service.js'
 import { PaperError } from '../service/errors.js'
 import { formatSymbol } from '../core/symbol.js'
 import { renderAccount, renderOrder, renderPreview, renderReview } from './format.js'
 import { toolFailure as fail } from './tool-result.js'
-
-export interface ToolsLike {
-  register(tool: unknown): unknown
-}
-
-const outputSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    summary: { type: 'string' },
-    data: { type: 'json' },
-  },
-} as const satisfies ValueSchemaSpec
 
 /** One definition per property; each tool composes only what it reads. */
 const param = {
@@ -42,24 +30,19 @@ const param = {
   qty: { type: 'number', description: '数量（股/份，100 的整数倍）' },
   limitPrice: { type: 'number', description: '限价单价格' },
   price: { type: 'number', description: '无行情时的参考价（仅市价单）' },
-  orderId: { type: 'string', description: '订单 ID' },
-  requestId: { type: 'string', description: '幂等请求 ID；重复调用返回同一订单' },
-  note: { type: 'string', description: '备注，最多 120 字' },
-  period: { type: 'string', description: '复盘区间：7d、30d、all' },
+  orderId: commonParam.orderId,
+  requestId: commonParam.requestId,
+  note: commonParam.note,
+  period: commonParam.period,
   reset: { type: 'boolean', description: '是否重置账户' },
   cashAnnualRate: { type: 'number', description: '重置时的现金年利率（小数，0.017 = 1.7%），不填沿用原值' },
   confirm: { type: 'boolean', description: '重置时必须为 true' },
   initialCash: { type: 'number', description: '重置时的初始资金（元），不填沿用当前设置' },
-  account: { type: 'string', description: '账户名或 id；不传用默认账户。账户重名时必须用 id（先 paper_account list 查）' },
+  account: commonParam.account,
   action: { type: 'string', description: '动作：status 查交易时段 / search 搜标的' },
   query: { type: 'string', description: '搜索关键词（代码或名称）' },
   limit: { type: 'number', description: '返回条数上限，默认 10' },
 } as const satisfies ParameterSchemaSpec
-
-/** Mark one property required so DSH rejects a bad call before it reaches the service. */
-function required<T extends ValueSchemaSpec>(property: T): T & { required: true } {
-  return { ...property, required: true }
-}
 
 const accountParameters = { account: param.account, reset: param.reset, confirm: param.confirm, initialCash: param.initialCash, cashAnnualRate: param.cashAnnualRate } satisfies ParameterSchemaSpec
 const marketParameters = { action: param.action, query: param.query, limit: param.limit } satisfies ParameterSchemaSpec
@@ -116,12 +99,7 @@ export type ServiceResolver = (account?: string) => Promise<PaperService>
  */
 export function registerPaperTools(tools: ToolsLike, target: PaperService | ServiceResolver): void {
   const resolve: ServiceResolver = typeof target === 'function' ? target : async () => target
-  /** The account argument as sent by the model; anything non-string means default. */
-  const accountOf = (input: Record<string, unknown>): string | undefined =>
-    typeof input.account === 'string' && input.account.trim() !== '' ? input.account.trim() : undefined
-  const base = {
-    output: { schema: outputSchema, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String((value as { summary?: string })?.summary ?? '') }] },
-  }
+  const base = toolBase
 
   tools.register(defineTool({
     ...base,
@@ -270,3 +248,5 @@ export function registerPaperTools(tools: ToolsLike, target: PaperService | Serv
     },
   }))
 }
+
+export type { ToolsLike } from './tool-shared.js'

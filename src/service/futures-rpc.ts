@@ -16,7 +16,12 @@ export type FuturesRpcHandler = (
   endpoint: string,
   payload: unknown,
   signal: AbortSignal,
+  /** Target futures account id or name; omitted means the default futures account. */
+  account?: string,
 ) => Promise<RpcResult<unknown>>
+
+/** Resolve an account reference to its futures service. */
+export type FuturesServiceResolver = (account?: string) => Promise<FuturesService>
 
 const EXCHANGES: readonly FuturesExchange[] = ['SHFE', 'INE', 'DCE', 'CZCE', 'GFEX']
 
@@ -105,10 +110,12 @@ function symbolsOf(value: unknown): string[] {
   return symbols
 }
 
-export function createFuturesRpcHandler(service: FuturesService): FuturesRpcHandler {
-  return async (endpoint, payload, signal) => {
+export function createFuturesRpcHandler(target: FuturesService | FuturesServiceResolver): FuturesRpcHandler {
+  const resolve: FuturesServiceResolver = typeof target === 'function' ? target : async () => target
+  return async (endpoint, payload, signal, account) => {
     try {
       if (signal.aborted) throw new FuturesError('INVALID_ARGUMENT', '请求已取消')
+      const service = await resolve(account)
       switch (endpoint) {
         case 'futures/account/get':
           return ok(await service.account())

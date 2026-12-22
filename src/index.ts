@@ -24,6 +24,7 @@ import { registerFuturesTools } from './agent/futures-tools.js'
 import { registerLedgerTools } from './agent/ledger-tools.js'
 import { registerPaperTools, type ServiceResolver, type ToolsLike } from './agent/tools.js'
 import { CachedMarketData } from './data/cached-market-data.js'
+import { CachedFuturesMarketData } from './data/cached-futures-market-data.js'
 import { FtshareMarketData, type FtshareDataLike } from './data/ftshare-market-data.js'
 import { FtshareFuturesMarketData } from './data/futures-market-data.js'
 import { FtshareTradingCalendar } from './data/ftshare-trading-calendar.js'
@@ -52,7 +53,7 @@ import { readSettingsDefaults, resetSettingsDefaults, writeSettingsDefaults } fr
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS, type AccountMeta, type DataSourceStatus } from './contract.js'
 import { UnavailableFuturesMarketData } from './data/unavailable-futures-market-data.js'
 import type { FuturesMarketDataPort } from './data/futures-market-data-port.js'
-import { FUTURES_ACCOUNT_ID } from './futures-contract.js'
+import { DEFAULT_FUTURES_SETTINGS, FUTURES_ACCOUNT_ID } from './futures-contract.js'
 
 export * from './contract.js'
 export { PaperService } from './service/paper-service.js'
@@ -67,6 +68,7 @@ export { AccountRepo } from './store/repo.js'
 export { AccountRegistry, DEFAULT_TICK_MS, MAX_ACCOUNTS_PER_KIND } from './store/accounts.js'
 export { AccountNotes } from './store/notes.js'
 export { CachedMarketData } from './data/cached-market-data.js'
+export { CachedFuturesMarketData } from './data/cached-futures-market-data.js'
 export { FtshareMarketData } from './data/ftshare-market-data.js'
 export { FtshareFuturesMarketData } from './data/futures-market-data.js'
 export { FtshareTradingCalendar } from './data/ftshare-trading-calendar.js'
@@ -197,6 +199,19 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   // FTShare adapter can appear (or disappear) later without rebuilding the
   // services, the route or the tools.
   let market: MarketDataPort = options.marketData ?? new UnavailableMarketData()
+  // The futures upstream slot stays swappable; the shared cache wraps this
+  // stable port so installing/removing FTShare never rebuilds account services.
+  let futuresMarket: FuturesMarketDataPort = options.futuresMarketData ?? new UnavailableFuturesMarketData()
+  const futuresData: FuturesMarketDataPort = {
+    contracts: refresh => futuresMarket.contracts(refresh),
+    quotes: symbols => futuresMarket.quotes(symbols),
+    limits: symbols => futuresMarket.limits(symbols),
+    settle: symbols => futuresMarket.settle(symbols),
+    closes: (symbols, date) => futuresMarket.closes(symbols, date),
+  }
+  const futuresCached = new CachedFuturesMarketData(futuresData, {
+    ...(options.now === undefined ? {} : { now: () => options.now!().getTime() }),
+  })
   let calendar: TradingCalendarPort = new WeekdayTradingCalendar('未安装 FtShare 数据服务，按工作日估算')
   const data: MarketDataPort = {
     quotes: symbols => market.quotes(symbols),
@@ -274,33 +289,53 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     return service
   }
 
-  // Futures: separate ledger, separate service, same route. The market-data
-  // port stays on the degraded stand-in until the FTShare futures adapter is
-  // wired in; the ledger and the tools must work without it.
-  let futuresMarket: FuturesMarketDataPort = options.futuresMarketData ?? new UnavailableFuturesMarketData()
-  const futuresRepo = new FuturesRepo({ home, logger, ready: installationReady })
-  const futuresService = new FuturesService({
-    repo: futuresRepo,
-    data: {
-      contracts: refresh => futuresMarket.contracts(refresh),
-      quotes: symbols => futuresMarket.quotes(symbols),
-      limits: symbols => futuresMarket.limits(symbols),
-      settle: symbols => futuresMarket.settle(symbols),
-      closes: (symbols, date) => futuresMarket.closes(symbols, date),
-    },
-    calendar: calendarPort,
-    logger,
-    ...(options.now === undefined ? {} : { now: options.now }),
-    isLocked: () => registry.lockedSync(FUTURES_ACCOUNT_ID),
-  })
-  const futuresHandler = createFuturesRpcHandler(futuresService)
+  // Futures: separate ledgers, one service per account sharing the same cached
+  // market-data port. The ledger and tools still work on the unavailable
+  // stand-in when FTShare is absent.
+  const futuresServices = new Map<string, FuturesService>()
+  const futuresServiceOf = (meta: AccountMeta): FuturesService => {
+    const existing = futuresServices.get(meta.id)
+    if (existing !== undefined) {
+      existing.syncAccountName(meta.name)
+      return existing
+    }
+    const settings = {
+      ...DEFAULT_FUTURES_SETTINGS,
+      ...(meta.initialCashCents === undefined ? {} : { initialCashCents: meta.initialCashCents }),
+    }
+    const service = new FuturesService({
+      repo: new FuturesRepo({ home, accountId: meta.id, logger }),
+      data: futuresCached,
+      calendar: calendarPort,
+      settings,
+      accountId: meta.id,
+      accountName: meta.name,
+      logger,
+      ...(options.now === undefined ? {} : { now: options.now }),
+      isLocked: () => registry.lockedSync(meta.id),
+      isArchived: () => registry.archivedSync(meta.id),
+    })
+    futuresServices.set(meta.id, service)
+    return service
+  }
+  /** One typed-account resolver shared by RPC, tools and ledger routing. */
+  const resolveMetaOfKind = async (account: string | undefined, kind: AccountMeta['kind']): Promise<AccountMeta> => {
+    const meta = await registry.resolve(account, kind)
+    if (meta.kind !== kind) {
+      throw new PaperError('INVALID_ARGUMENT', `账户「${meta.name}」不是${kind === 'futures' ? '期货' : '股票'}账户`)
+    }
+    return meta
+  }
+  const resolveFutures = async (account?: string): Promise<FuturesService> =>
+    futuresServiceOf(await resolveMetaOfKind(account, 'futures'))
+  const futuresHandler = createFuturesRpcHandler(resolveFutures)
   // The panel header reads one status: credential state plus the latest market
   // failure across every account (they share the data service).
   const dataSource = async (): Promise<DataSourceStatus> => {
     const probe = await probeDataSource({ dataService, settings })
     const problems = [...stockServices.values()]
       .map(item => item.problem())
-      .concat(futuresService.problem())
+      .concat([...futuresServices.values()].map(item => item.problem()))
       .filter((problem): problem is NonNullable<typeof problem> => problem !== undefined)
       .sort((left, right) => right.at.localeCompare(left.at))
     return problems.length === 0 ? probe : { ...probe, problem: problems[0] }
@@ -308,8 +343,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   // Resolve an account id/name to its stock service. A futures account reaching
   // this path is a caller bug, not a silent fallback.
   const resolveStock: PaperRpcResolver = async account => {
-    const meta = await registry.resolve(account)
-    if (meta.kind !== 'stock') throw new PaperError('INVALID_ARGUMENT', `账户「${meta.name}」不是股票账户`)
+    const meta = await resolveMetaOfKind(account, 'stock')
     return { service: stockService(meta), meta }
   }
   const paperHandler = createPaperRpcHandler(resolveStock, { dataSource, notes, defaults: settingsDefaults })
@@ -325,7 +359,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   // route only.
   const handler: PaperRpcHandler = (endpoint, payload, signal, account) =>
     endpoint.startsWith('futures/')
-      ? futuresHandler(endpoint, payload, signal)
+      ? futuresHandler(endpoint, payload, signal, account)
       : endpoint.startsWith('accounts/')
         ? accountsHandler(endpoint, payload, signal, account)
         : endpoint.startsWith('compare/')
@@ -359,8 +393,75 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     'ft-paper-trading: matching scheduler',
   )
   // Futures settlement must also run while the panel is closed: the 15:30
-  // roll and force liquidation are driven from the host fiber.
-  const futuresScheduler = new PaperScheduler({ logger, tick: () => futuresService.tick() })
+  // roll and force liquidation are driven from the host fiber. All accounts
+  // tick in the same beat so their quote misses coalesce inside the shared
+  // cache; one account failing must not skip the rest.
+  const futuresScheduler = new PaperScheduler({
+    logger,
+    tick: async () => {
+      const view = await registry.view({ includeArchived: true })
+      const metas = view.accounts.filter(meta => meta.kind === 'futures')
+      const services = metas.map(meta => futuresServiceOf(meta))
+      const demands = await Promise.allSettled(services.map(service => service.quoteDemand()))
+      for (const result of demands) {
+        if (result.status === 'rejected') logger.warn(`paper-trading: futures demand failed: ${String(result.reason)}`)
+      }
+      const openNeeds = await Promise.allSettled(services.map(service => service.openDemand()))
+      const openByDate = new Map<string, Set<string>>()
+      for (const result of openNeeds) {
+        if (result.status !== 'fulfilled' || result.value === undefined) continue
+        const set = openByDate.get(result.value.date) ?? new Set<string>()
+        for (const symbol of result.value.symbols) set.add(symbol)
+        openByDate.set(result.value.date, set)
+      }
+      for (const [date, symbols] of openByDate) {
+        try {
+          await futuresCached.opens([...symbols], date)
+        } catch (error) {
+          logger.warn(`paper-trading: futures opening round failed: ${String(error)}`)
+        }
+      }
+      const closeNeeds = await Promise.allSettled(services.map(service => service.closeDemand()))
+      const closeByDate = new Map<string, Set<string>>()
+      for (const result of closeNeeds) {
+        if (result.status !== 'fulfilled' || result.value === undefined) continue
+        const set = closeByDate.get(result.value.date) ?? new Set<string>()
+        for (const symbol of result.value.symbols) set.add(symbol)
+        closeByDate.set(result.value.date, set)
+      }
+      for (const [date, symbols] of closeByDate) {
+        try {
+          await futuresCached.prefetchCloses([...symbols], date)
+        } catch (error) {
+          logger.warn(`paper-trading: futures closing round failed: ${String(error)}`)
+        }
+      }
+      const union = [...new Set(demands.flatMap(result => result.status === 'fulfilled' ? result.value : []))]
+      const active = new Set(services.filter((_, index) => {
+        const demand = demands[index]
+        return demand?.status === 'fulfilled' && demand.value.length > 0
+      }))
+      let round: Awaited<ReturnType<typeof futuresCached.prefetchRound>> | undefined
+      if (union.length > 0) {
+        try {
+          round = await futuresCached.prefetchRound(union)
+        } catch (error) {
+          logger.warn(`paper-trading: futures round quotes failed: ${String(error)}`)
+        }
+      }
+      const results = await Promise.allSettled(services.map(service => {
+        if (round === undefined || !active.has(service)) return service.tick()
+        return service.tick({
+          quoteSnapshot: round.snapshot,
+          quoteFailure: { state: round.state, ...(round.notice === undefined ? {} : { notice: round.notice }), ...(round.noticeCode === undefined ? {} : { noticeCode: round.noticeCode }) },
+          quoteFailures: round.failures,
+        })
+      }))
+      for (const result of results) {
+        if (result.status === 'rejected') logger.warn(`paper-trading: futures tick failed: ${String(result.reason)}`)
+      }
+    },
+  })
   ctx.effect(
     () => {
       futuresScheduler.start()
@@ -391,6 +492,8 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     market = adapter
     calendar = calendarAdapter
     futuresMarket = futuresAdapter
+    futuresCached.clear()
+    for (const service of futuresServices.values()) service.clearDataProblem()
     dataService = true
     // Cached quotes came from the previous adapter (or the stand-in).
     cached.clear()
@@ -399,6 +502,8 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
         if (market === adapter) market = new UnavailableMarketData()
         if (calendar === calendarAdapter) calendar = new WeekdayTradingCalendar('未安装 FtShare 数据服务，按工作日估算')
         if (futuresMarket === futuresAdapter) futuresMarket = new UnavailableFuturesMarketData()
+        futuresCached.clear()
+        for (const service of futuresServices.values()) service.clearDataProblem()
         cached.clear()
         dataService = false
       },
@@ -432,24 +537,30 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     // Same seven tool names for every account: the tool's `account` argument
     // (name or id, default = the default account) decides which ledger answers.
     const resolveToolService: ServiceResolver = async account => {
-      const meta = await registry.resolve(account)
-      if (meta.kind !== 'stock') throw new PaperError('INVALID_ARGUMENT', `账户「${meta.name}」不是股票账户`)
-      return stockService(meta)
+      return stockService(await resolveMetaOfKind(account, 'stock'))
     }
     registerPaperTools(tools, resolveToolService)
     registerAccountTools(tools, { registry })
-    registerFuturesTools(tools, futuresService)
+    registerFuturesTools(tools, resolveFutures)
     // Resolve on demand: an eagerly-created service would capture the
     // pre-registry lock flag and ignore later `accounts/lock`. The reference
     // accepts the same forms as every other tool plus the legacy family words.
     registerLedgerTools(tools, {
       resolve: async reference => {
         if (reference === 'futures') {
-          return { kind: 'futures', service: futuresService, accountId: FUTURES_ACCOUNT_ID }
+          const meta = await registry.resolve(undefined, 'futures')
+          return { kind: 'futures', service: await resolveFutures(undefined), accountId: FUTURES_ACCOUNT_ID, accountName: meta.name }
         }
-        const resolved = await resolveStock(reference === undefined || reference === '' || reference === 'stock' ? undefined : reference)
+        if (reference === undefined || reference === '' || reference === 'stock') {
+          const resolved = await resolveStock(undefined)
+          if (resolved.meta === undefined) throw new PaperError('INTERNAL', '账户解析缺少元数据')
+          return { kind: 'stock', service: resolved.service, accountId: resolved.meta.id, accountName: resolved.meta.name }
+        }
+        const meta = await registry.resolveAny(reference)
+        if (meta.kind === 'futures') return { kind: 'futures', service: futuresServiceOf(meta), accountId: meta.id, accountName: meta.name }
+        const resolved = await resolveStock(meta.id)
         if (resolved.meta === undefined) throw new PaperError('INTERNAL', '账户解析缺少元数据')
-        return { kind: 'stock', service: resolved.service, accountId: resolved.meta.id }
+        return { kind: 'stock', service: resolved.service, accountId: resolved.meta.id, accountName: resolved.meta.name }
       },
     })
   })

@@ -92,4 +92,14 @@ export interface FuturesMarketDataPort {
   settle(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawSettle[]>>
   /** Close price for the mark-to-market snapshot. */
   closes(symbols: readonly string[], date?: string): Promise<FuturesDataResult<FuturesRawClose[]>>
+  /**
+   * Optional shared-market capabilities. The production hub implements all of
+   * them; a bare transport fake may omit them and the service falls back to its
+   * legacy single-account composition (used by isolated unit tests).
+   */
+  opens?(symbols: readonly string[], date: string): Promise<FuturesDataResult<FuturesRawQuote[]>>
+  /** The hub owns close fallback and freezes final opening/closing prices. */
+  readonly resolvesCloses?: boolean
+  /** The hub owns the shared contract index and its failure backoff. */
+  readonly ownsMarketState?: boolean
 }

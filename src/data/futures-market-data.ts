@@ -349,6 +349,8 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
   private cache: ContractsCache | undefined
   /** Exchange tables are daily snapshots; one fetch per exchange per trade date. */
   private readonly tableCache = new Map<string, Record<string, unknown>[]>()
+  private readonly tableInflight = new Map<string, Promise<TableRows>>()
+  private readonly tableFailures = new Map<string, { at: number; result: TableRows }>()
 
   constructor(private readonly service: FtshareDataLike, private readonly lifecycle: { readonly ready?: Promise<unknown> | (() => Promise<unknown>) } = {}) {}
 
@@ -475,30 +477,39 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     }
     const fallbackSymbols = uniqueSymbols(minuteCandidates)
     const missing: string[] = []
+    let fallbackFailure: { state: 'denied' | 'failed'; notice?: string; noticeCode?: string } | undefined
     if (fallbackSymbols.length > 0) {
       const minutes = await this.fetchMinuteRows(fallbackSymbols)
-      if (minutes.state !== 'ok') return { state: minutes.state, notice: minutes.notice, ...(minutes.noticeCode === undefined ? {} : { noticeCode: minutes.noticeCode }) }
-      for (const symbol of fallbackSymbols) {
-        const row = lastMinuteRow(minutes.rows.get(symbol))
-        const upper = row === undefined ? undefined : pickPositive(row, ['high_limit_price', 'up_limit', 'upper_limit'])
-        const lower = row === undefined ? undefined : pickPositive(row, ['low_limit_price', 'down_limit', 'lower_limit'])
-        if (row === undefined || upper === undefined || lower === undefined) {
-          missing.push(symbol)
-          continue
+      if (minutes.state !== 'ok') {
+        notices.push(minutes.notice ?? '涨跌停分钟回退不可用')
+        missing.push(...fallbackSymbols)
+        fallbackFailure = { state: minutes.state, ...(minutes.notice === undefined ? {} : { notice: minutes.notice }), ...(minutes.noticeCode === undefined ? {} : { noticeCode: minutes.noticeCode }) }
+      } else {
+        for (const symbol of fallbackSymbols) {
+          const row = lastMinuteRow(minutes.rows.get(symbol))
+          const upper = row === undefined ? undefined : pickPositive(row, ['high_limit_price', 'up_limit', 'upper_limit'])
+          const lower = row === undefined ? undefined : pickPositive(row, ['low_limit_price', 'down_limit', 'lower_limit'])
+          if (row === undefined || upper === undefined || lower === undefined) {
+            missing.push(symbol)
+            continue
+          }
+          resolved.set(symbol, {
+            symbol,
+            upper,
+            lower,
+            marginRate: ratioOf(row, ['m_ratio', 'margin_ratio', 'margin_rate', 'ratio']),
+            source: 'minutes',
+          })
         }
-        resolved.set(symbol, {
-          symbol,
-          upper,
-          lower,
-          marginRate: ratioOf(row, ['m_ratio', 'margin_ratio', 'margin_rate', 'ratio']),
-          source: 'minutes',
-        })
       }
     }
     const value: FuturesRawLimit[] = []
     for (const symbol of unique) {
       const limit = resolved.get(symbol)
       if (limit !== undefined) value.push(limit)
+    }
+    if (value.length === 0 && fallbackFailure !== undefined) {
+      return { state: fallbackFailure.state, ...(fallbackFailure.notice === undefined ? {} : { notice: fallbackFailure.notice }), ...(fallbackFailure.noticeCode === undefined ? {} : { noticeCode: fallbackFailure.noticeCode }) }
     }
     // Only keep the whole-table warning when the exact-contract fallback also
     // missed; a recovered exchange must not look unavailable.
@@ -603,28 +614,37 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
       })
     }
     const missing: string[] = []
+    let fallbackFailure: { state: 'denied' | 'failed'; notice?: string; noticeCode?: string } | undefined
     if (fallback.length > 0) {
       const minutes = await this.fetchMinuteRows(fallback)
-      if (minutes.state !== 'ok') return { state: minutes.state, notice: minutes.notice, ...(minutes.noticeCode === undefined ? {} : { noticeCode: minutes.noticeCode }) }
-      for (const symbol of fallback) {
-        const row = lastMinuteRow(minutes.rows.get(symbol))
-        const close = row === undefined ? undefined : pickPositive(row, ['close', 'last', 'latest', 'price'])
-        if (row === undefined || close === undefined) {
-          missing.push(symbol)
-          continue
+      if (minutes.state !== 'ok') {
+        notices.push(minutes.notice ?? '收盘价分钟回退不可用')
+        missing.push(...fallback)
+        fallbackFailure = { state: minutes.state, ...(minutes.notice === undefined ? {} : { notice: minutes.notice }), ...(minutes.noticeCode === undefined ? {} : { noticeCode: minutes.noticeCode }) }
+      } else {
+        for (const symbol of fallback) {
+          const row = lastMinuteRow(minutes.rows.get(symbol))
+          const close = row === undefined ? undefined : pickPositive(row, ['close', 'last', 'latest', 'price'])
+          if (row === undefined || close === undefined) {
+            missing.push(symbol)
+            continue
+          }
+          value.set(symbol, {
+            symbol,
+            close,
+            tradeDate: isoDateOf(row.trade_date) ?? tradeDateOf(new Date().toISOString()),
+            source: 'minutes',
+          })
         }
-        value.set(symbol, {
-          symbol,
-          close,
-          tradeDate: isoDateOf(row.trade_date) ?? tradeDateOf(new Date().toISOString()),
-          source: 'minutes',
-        })
       }
     }
     const list: FuturesRawClose[] = []
     for (const symbol of unique) {
       const close = value.get(symbol)
       if (close !== undefined) list.push(close)
+    }
+    if (list.length === 0 && fallbackFailure !== undefined) {
+      return { state: fallbackFailure.state, ...(fallbackFailure.notice === undefined ? {} : { notice: fallbackFailure.notice }), ...(fallbackFailure.noticeCode === undefined ? {} : { noticeCode: fallbackFailure.noticeCode }) }
     }
     const notice = joinNotices([...notices, missingNotice(missing, '收盘价') ?? ''])
     return { state: 'ok', value: list, notice }
@@ -780,6 +800,23 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     const cacheKey = `${tool}:${exchange}:${today}`
     const cached = this.tableCache.get(cacheKey)
     if (cached !== undefined) return { state: 'ok', rows: cached }
+    const failed = this.tableFailures.get(cacheKey)
+    if (failed !== undefined && Date.now() - failed.at < 60_000) return failed.result
+    const pending = this.tableInflight.get(cacheKey)
+    if (pending !== undefined) return pending
+    const promise = this.loadExchangeTable(tool, exchange, cacheKey).then(result => {
+      if (result.state === 'ok') this.tableFailures.delete(cacheKey)
+      else this.tableFailures.set(cacheKey, { at: Date.now(), result })
+      return result
+    }).finally(() => {
+      if (this.tableInflight.get(cacheKey) === promise) this.tableInflight.delete(cacheKey)
+    })
+    this.tableInflight.set(cacheKey, promise)
+    return promise
+  }
+
+  private async loadExchangeTable(tool: string, exchange: ExchangeCode, cacheKey: string): Promise<TableRows> {
+    const today = todayTradeDate()
     const tradeDate = Number(today.replaceAll('-', ''))
     const rows: Record<string, unknown>[] = []
     for (let page = 1; page <= TABLE_MAX_PAGES; page += 1) {

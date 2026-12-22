@@ -10,8 +10,9 @@
  * @module @dsh-ft/dsh-fft-paper-trading/agent/futures-tools
  */
 
-import type { ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineJsonTool as defineTool } from './json-tools.js'
+import { accountOf, commonParam, required, toolBase, type ToolsLike } from './tool-shared.js'
 import type {
   FuturesAccountView,
   FuturesContractView,
@@ -24,20 +25,12 @@ import type {
 } from '../futures-contract.js'
 import type { FuturesService } from '../service/futures-service.js'
 import { FuturesError } from '../service/futures-service.js'
-import type { ToolsLike } from './tools.js'
+import type { FuturesServiceResolver } from '../service/futures-rpc.js'
 import { toolFailure as fail } from './tool-result.js'
-
-const outputSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    summary: { type: 'string' },
-    data: { type: 'json' },
-  },
-} as const satisfies ValueSchemaSpec
 
 /** One definition per property; each tool composes only what it reads. */
 const param = {
+  account: commonParam.account,
   symbol: { type: 'string', description: '合约代码（行情口径），例如 RB2611.SHFE' },
   symbols: { type: 'array', items: { type: 'string' }, description: '合约代码列表' },
   side: { type: 'string', description: '方向：long（多）或 short（空）' },
@@ -46,10 +39,10 @@ const param = {
   qty: { type: 'number', description: '手数（正整数）' },
   limitPrice: { type: 'number', description: '限价单价格' },
   price: { type: 'number', description: '无行情时的参考价（仅市价平仓）' },
-  orderId: { type: 'string', description: '订单 ID' },
-  requestId: { type: 'string', description: '幂等请求 ID；重复调用返回同一订单' },
-  note: { type: 'string', description: '备注，最多 120 字' },
-  period: { type: 'string', description: '复盘区间：7d、30d、all' },
+  orderId: commonParam.orderId,
+  requestId: commonParam.requestId,
+  note: commonParam.note,
+  period: commonParam.period,
   query: { type: 'string', description: '合约搜索关键词（代码/品种/中文名）' },
   exchange: { type: 'string', description: '交易所：SHFE / INE / DCE / CZCE / GFEX' },
   limit: { type: 'number', description: '返回合约数量上限' },
@@ -58,20 +51,17 @@ const param = {
   confirm: { type: 'boolean', description: '重置时必须为 true' },
 } as const satisfies ParameterSchemaSpec
 
-/** Mark one property required so DSH rejects a bad call before it reaches the service. */
-function required<T extends ValueSchemaSpec>(property: T): T & { required: true } {
-  return { ...property, required: true }
-}
-
-const accountParameters = { reset: param.reset, confirm: param.confirm } satisfies ParameterSchemaSpec
+const accountParameters = { account: param.account, reset: param.reset, confirm: param.confirm } satisfies ParameterSchemaSpec
 const contractsParameters = {
+  account: param.account,
   query: param.query,
   exchange: param.exchange,
   limit: param.limit,
   refresh: param.refresh,
 } satisfies ParameterSchemaSpec
-const quoteParameters = { symbol: param.symbol, symbols: param.symbols } satisfies ParameterSchemaSpec
+const quoteParameters = { account: param.account, symbol: param.symbol, symbols: param.symbols } satisfies ParameterSchemaSpec
 const previewParameters = {
+  account: param.account,
   symbol: required(param.symbol),
   side: required(param.side),
   offset: required(param.offset),
@@ -85,8 +75,8 @@ const orderParameters = {
   requestId: param.requestId,
   note: param.note,
 } satisfies ParameterSchemaSpec
-const cancelParameters = { orderId: required(param.orderId) } satisfies ParameterSchemaSpec
-const reviewParameters = { period: param.period } satisfies ParameterSchemaSpec
+const cancelParameters = { account: param.account, orderId: required(param.orderId) } satisfies ParameterSchemaSpec
+const reviewParameters = { account: param.account, period: param.period } satisfies ParameterSchemaSpec
 
 type ToolResult = { summary: string; data: any }
 
@@ -206,11 +196,24 @@ function draftOf(args: Record<string, unknown>): FuturesDraft {
 }
 
 
-/** Register the seven `paper_futures_*` tools. */
-export function registerFuturesTools(tools: ToolsLike, service: FuturesService): void {
-  const base = {
-    output: { schema: outputSchema, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String((value as { summary?: string })?.summary ?? '') }] },
-  }
+function accountHeading(service: FuturesService): string {
+  return `期货账户：${service.name}（${service.id}）`
+}
+
+function identified(service: FuturesService, summary: string): string {
+  return `${accountHeading(service)}\n${summary}`
+}
+
+function failWithAccount(error: unknown, input: Record<string, unknown>): ToolResult {
+  const reference = typeof input.account === 'string' && input.account.trim() !== '' ? input.account.trim() : '默认期货账户'
+  const result = fail(error)
+  return { summary: `账户 ${reference}：${result.summary}`, data: { ...result.data, account: reference } }
+}
+
+/** Register the seven `paper_futures_*` tools; each call names its account. */
+export function registerFuturesTools(tools: ToolsLike, target: FuturesService | FuturesServiceResolver): void {
+  const resolve: FuturesServiceResolver = typeof target === 'function' ? target : async () => target
+  const base = toolBase
 
   tools.register(defineTool({
     ...base,
@@ -220,6 +223,7 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const account = input.reset === true
           ? await service.reset(input.confirm === true)
           : await service.account()
@@ -229,9 +233,12 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
           renderAccount(account),
           pending.length > 0 ? `挂单 ${pending.length} 笔：\n${pending.map(renderOrder).join('\n')}` : '无挂单',
         ]
-        return { summary: lines.join('\n\n'), data: { account, orders, positions: account.positions } }
+        return {
+          summary: identified(service, lines.join('\n\n')),
+          data: { account, orders, positions: account.positions, accountId: service.id, accountName: service.name },
+        }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -244,6 +251,7 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const result = await service.contracts({
           query: typeof input.query === 'string' ? input.query : undefined,
           exchange: typeof input.exchange === 'string' ? input.exchange as FuturesExchange : undefined,
@@ -255,9 +263,9 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
         const summary = result.state === 'ok' || result.contracts.length > 0
           ? renderContracts(result.contracts)
           : (result.notice ?? '合约索引不可用')
-        return { summary, data: result }
+        return { summary: identified(service, summary), data: { ...result, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -270,13 +278,14 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const symbols = Array.isArray(input.symbols) ? input.symbols.map(String) : [String(input.symbol ?? '')]
         const result = await service.quote(symbols.filter(Boolean))
         // `notice` is already a whole sentence; prefixing would only repeat 行情不可用.
         const summary = result.quotes.length > 0 ? renderQuotes(result.quotes) : (result.notice ?? '行情不可用')
-        return { summary, data: result }
+        return { summary: identified(service, summary), data: { ...result, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -287,11 +296,13 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     parameters: previewParameters,
     description: '开平仓前预览：保证金、手续费、占用后可用、最大可开手数、涨跌停与风险度。',
     async execute(args: unknown): Promise<ToolResult> {
+      const input = (args ?? {}) as Record<string, unknown>
       try {
-        const preview = await service.preview(draftOf((args ?? {}) as Record<string, unknown>))
-        return { summary: renderPreview(preview), data: preview }
+        const service = await resolve(accountOf(input))
+        const preview = await service.preview(draftOf(input))
+        return { summary: identified(service, renderPreview(preview)), data: { ...preview, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -304,11 +315,12 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const requestId = typeof input.requestId === 'string' && input.requestId !== '' ? input.requestId : undefined
         const order = await service.place(draftOf(input), requestId)
-        return { summary: renderOrder(order), data: order }
+        return { summary: identified(service, renderOrder(order)), data: { ...order, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -321,10 +333,11 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const order = await service.cancel(String(input.orderId ?? ''))
-        return { summary: renderOrder(order), data: order }
+        return { summary: identified(service, renderOrder(order)), data: { ...order, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))
@@ -337,11 +350,12 @@ export function registerFuturesTools(tools: ToolsLike, service: FuturesService):
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
+        const service = await resolve(accountOf(input))
         const period = input.period === '7d' || input.period === 'all' ? input.period : '30d'
         const review = await service.review(period)
-        return { summary: renderReview(review), data: review }
+        return { summary: identified(service, renderReview(review)), data: { ...review, accountId: service.id, accountName: service.name } }
       } catch (error) {
-        return fail(error)
+        return failWithAccount(error, input)
       }
     },
   }))

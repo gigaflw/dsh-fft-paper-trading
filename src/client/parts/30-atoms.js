@@ -579,7 +579,7 @@
      * Header picker: current account, the visible account list, then actions.
      * Notes are deliberately absent: they are long-form content, not a label.
      */
-    function AccountPicker({ accounts, archived = [], current, busy, onSelect, onCreate, onAction, onRestoreArchived }) {
+    function AccountPicker({ accounts, archived = [], current, busy, onSelect, onCreate, onAction, onRestoreArchived, defaultId = 'default', allowNotes = true }) {
       const [open, setOpen] = useState(false)
       const rootRef = useRef(null)
       useEffect(() => {
@@ -628,15 +628,15 @@
           archived.length > 0 ? h('div', { className: 'pt-account-sep' }) : null,
           h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onCreate() } }, '＋ 新建账户'),
           h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('rename') } }, '重命名'),
-          h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('notes') } }, '笔记'),
-          current.id === 'default' ? null : h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('archive') } }, '归档账户'),
+          allowNotes ? h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('notes') } }, '笔记') : null,
+          current.id === defaultId ? null : h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('archive') } }, '归档账户'),
           h('button', { className: 'pt-account-action', role: 'menuitem', onClick: () => { setOpen(false); onAction('lock') } }, current.locked ? '解锁账户' : '锁定账户'),
         ) : null,
       )
     }
 
     /** Inline create / rename form; the same shape as the cash panel. */
-    function AccountEditor({ mode, current, busy, onCancel, onSubmit }) {
+    function AccountEditor({ mode, current, busy, onCancel, onSubmit, placeholder = '例如：价值组' }) {
       const creating = mode === 'create'
       const [name, setName] = useState(creating || current === null ? '' : current.name)
       const [cash, setCash] = useState('')
@@ -646,7 +646,7 @@
         h('div', { className: 'pt-row' },
           h(Field, { label: creating ? '账户名' : '新账户名' },
             h('input', {
-              className: 'pt-input', value: name, placeholder: '例如：价值组',
+              className: 'pt-input', value: name, placeholder,
               onChange: event => setName(event.target.value),
               onKeyDown: event => { if (event.key === 'Enter') submit() },
             })),

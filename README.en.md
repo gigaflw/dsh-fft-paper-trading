@@ -28,7 +28,7 @@ Questions, feature requests, or just want to hear about new releases? Scan the W
 ## Features
 
 - **Everything is priced before you place the order**: type a symbol, side and quantity, and the estimated fill price, commission, stamp duty, transfer fee, post-trade cash and maximum affordable quantity all refresh together — there is no separate quote lookup or preview step.
-- **Many stock accounts plus an independent futures account**: the default account is created the first time you open the panel; add as many stock accounts as you need (each with its own ledger, starting cash and review), while futures trade in lots, reserve margin, allow same-day (T+0) closing and settle at end of day.
+- **Multiple accounts for both stocks and futures**: the first time you open the panel, a default account is created for each; add as many independent stock or futures accounts as you need (each with its own ledger, starting cash and review), while futures additionally trade in lots, reserve margin, allow same-day (T+0) closing and settle at end of day.
 - **One ledger shared with the AI**: say “buy 200 shares of 000001 at market” or “review my trades this week” in the conversation and the model calls the ordering and review tools directly; with several accounts the model names one through the `account` argument, and an omitted argument means the default account.
 - **Order straight from the K-line**: the panel keeps a full K-line chart on screen; pick a symbol on the chart and its code is carried over to the trade page. The quotes page lets you page through sectors and add the symbols you follow to the shortlist.
 - **Build positions in bulk by weight**: import a `code,weight` CSV, set a budget, and buy up to 20 symbols in one batch; check shares, fees and remaining cash before submitting the whole batch.
@@ -81,7 +81,7 @@ The panel header shows the data-source state (live / free / unavailable / invali
 
 ## Data and privacy
 
-- The ledger lives under `paper-trading/` in the local DSH data directory (default `~/.dsh`), one file each for stocks and futures; nothing is uploaded to any server.
+- The ledgers live under `paper-trading/` in the local DSH data directory (default `~/.dsh`), one ledger per stock or futures account; nothing is uploaded to any server.
 - Resetting an account backs it up to `backups/` in the same directory first; when the account is locked by a fault, the panel shows the ledger path so you can export it and investigate.
 - For simulation and research only, with no live trading; this is not investment advice.
 

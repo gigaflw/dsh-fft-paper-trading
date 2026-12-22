@@ -34,7 +34,9 @@ function cashCents(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     throw new PaperError('INVALID_ARGUMENT', 'initialCash 必须是正数（元）')
   }
-  return Math.round(value * 100)
+  const cents = Math.round(value * 100)
+  if (!Number.isSafeInteger(cents) || cents <= 0) throw new PaperError('INVALID_ARGUMENT', 'initialCash 必须是正数且精确到分（元）')
+  return cents
 }
 
 /** Routes `accounts/*`; every other endpoint is somebody else's. */
@@ -51,15 +53,14 @@ export function createAccountsRpcHandler(registry: AccountRegistry): PaperRpcHan
           }))
         }
         case 'accounts/create':
-          if (kindOf(input.kind) === 'futures') {
-            // Futures is still one ledger with its own panel; a second futures
-            // entry would be unreachable and fail every stock request.
-            throw new PaperError('INVALID_ARGUMENT', 'v1 只支持新建股票账户')
+          if (input.cashAnnualRate !== undefined && input.cashAnnualRate !== null && kindOf(input.kind) === 'futures') {
+            throw new PaperError('INVALID_ARGUMENT', '期货账户不支持现金年利率')
           }
           return ok(await registry.create({
             name: text(input.name, 'name'),
             ...(kindOf(input.kind) === undefined ? {} : { kind: kindOf(input.kind) as AccountKind }),
             ...(cashCents(input.initialCash) === undefined ? {} : { initialCashCents: cashCents(input.initialCash) as number }),
+            ...(typeof input.cashAnnualRate === 'number' ? { cashAnnualRate: input.cashAnnualRate } : {}),
           }))
         case 'accounts/rename':
           return ok(await registry.rename(text(input.id, 'id'), text(input.name, 'name')))

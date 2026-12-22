@@ -34,11 +34,13 @@ import type {
   FuturesContractMeta,
   FuturesDataResult,
   FuturesMarketDataPort,
+  FuturesRawQuote,
 } from '../data/futures-market-data-port.js'
 import type { TradingCalendarPort } from '../data/trading-calendar-port.js'
 import { todayTradeDate } from '../core/calendar.js'
 import { emptyState, normalizeFuturesSettings } from '../core/futures/ledger.js'
 import { cancelOrder, closeDay, depositCash, openAccount, openDay, resetAccount, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash } from '../core/futures/engine.js'
+import { quantizePrice } from '../core/futures/money.js'
 import {
   daySessionsFor,
   isoAt,
@@ -63,7 +65,6 @@ import {
 import { LedgerAdmin } from './ledger-admin.js'
 import { FuturesError, type FuturesServiceErrorCode } from './errors.js'
 import { moveCash as runCashMove, openAccountOnce } from './account-moves.js'
-import { QuoteRefreshGate } from './quote-gate.js'
 
 export { FuturesError, type FuturesServiceErrorCode }
 import { classifyDataProblem, friendlyDataNotice } from './data-source.js'
@@ -115,6 +116,8 @@ export interface FuturesServiceOptions {
   calendar: TradingCalendarPort
   settings?: FuturesSettings
   accountId?: string
+  /** Display name shown by agent tools; defaults to the account id. */
+  accountName?: string
   now?: () => Date
   logger?: { warn(message: string): void }
   /**
@@ -144,6 +147,7 @@ interface PlaceOutcome {
   orderId?: string
   duplicateId?: string
   blocked?: boolean
+  stale?: boolean
 }
 
 type CancelOutcome = { missing?: boolean; notPending?: boolean; blocked?: boolean }
@@ -213,18 +217,34 @@ function toContractView(terms: ContractTerms): FuturesContractView {
 export class FuturesService {
   private readonly settings: FuturesSettings
   private readonly accountId: string
+  private accountName: string
   private readonly now: () => Date
   private contractsCache: ContractCache | undefined
   /** Last failed index refresh; gates the retry so ticks cannot hammer it. */
   private contractsFailedAt: number | undefined
   private contractsFailureNotice: string | undefined
-  private readonly quoteGate = new QuoteRefreshGate()
   private dataProblem: DataProblem | undefined
 
   constructor(private readonly options: FuturesServiceOptions) {
     this.settings = normalizeFuturesSettings(options.settings ?? DEFAULT_FUTURES_SETTINGS)
     this.accountId = options.accountId ?? FUTURES_ACCOUNT_ID
+    this.accountName = options.accountName ?? this.accountId
     this.now = options.now ?? (() => new Date())
+  }
+
+  /** Stable registry id of this ledger. */
+  get id(): string {
+    return this.accountId
+  }
+
+  /** Display name captured when the service was created. */
+  get name(): string {
+    return this.accountName
+  }
+
+  /** Keep tool-facing identity in step with a registry rename. */
+  syncAccountName(name: string): void {
+    this.accountName = name
   }
 
   private admin: LedgerAdmin<FuturesAccountState, ReturnType<typeof toAccountView>> | undefined
@@ -451,28 +471,51 @@ export class FuturesService {
     const unique = [...new Set(symbols)]
     if (unique.length === 0) return { state: 'ok', value: [] }
     const values: T[] = []
+    const notices: string[] = []
+    let failureState: FuturesDataResult<T[]>['state'] | undefined
+    let noticeCode: string | undefined
     for (const batch of chunks(unique, SYMBOL_BATCH)) {
       try {
         const result = await call(batch)
         if (result.state !== 'ok') {
-          return {
-            state: result.state,
-            notice: result.notice,
-            ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }),
-          }
+          failureState ??= result.state
+          if (result.notice !== undefined) notices.push(result.notice)
+          if (result.noticeCode !== undefined && noticeCode === undefined) noticeCode = result.noticeCode
+          continue
         }
+        if (result.notice !== undefined && result.notice !== '') notices.push(result.notice)
         values.push(...(result.value ?? []))
       } catch (error) {
         this.options.logger?.warn(`paper-trading: futures market data failed: ${String(error)}`)
-        return { state: 'failed', notice: error instanceof Error ? error.message : String(error) }
+        failureState ??= 'failed'
+        notices.push(error instanceof Error ? error.message : String(error))
       }
     }
-    return { state: 'ok', value: values }
+    const notice = notices.length === 0 ? undefined : [...new Set(notices)].join('；')
+    if (values.length > 0) {
+      return {
+        state: 'ok',
+        value: values,
+        ...(notice === undefined ? {} : { notice }),
+        ...(noticeCode === undefined ? {} : { noticeCode }),
+      }
+    }
+    return {
+      state: failureState ?? 'failed',
+      value: [],
+      ...(notice === undefined ? {} : { notice }),
+      ...(noticeCode === undefined ? {} : { noticeCode }),
+    }
   }
 
   /** Latest observed market-data failure; drives the panel banner. */
   problem(): DataProblem | undefined {
     return this.dataProblem
+  }
+
+  /** Forget an old data source's failure after the adapter is swapped. */
+  clearDataProblem(): void {
+    this.dataProblem = undefined
   }
 
   private noteDataProblem(result: { state: string; notice?: string; noticeCode?: string }): void {
@@ -481,13 +524,44 @@ export class FuturesService {
     else if (result.state === 'ok') this.dataProblem = undefined
   }
 
-  private async fetchQuoteMap(symbols: readonly string[]): Promise<{
+  private async fetchQuoteMap(symbols: readonly string[], snapshot?: ReadonlyMap<string, FuturesRawQuote>, snapshotFailure?: { state: FuturesDataResult<FuturesRawQuote[]>['state']; notice?: string; noticeCode?: string }, snapshotFailures?: ReadonlyMap<string, { state: 'denied' | 'failed' | 'missing'; notice?: string; noticeCode?: string }>): Promise<{
     state: FuturesDataResult<QuoteInput[]>['state']
     quotes: Map<string, QuoteInput>
     notice?: string
     noticeCode?: string
   }> {
-    const result = await this.callBatched(symbols, batch => this.options.data.quotes(batch))
+    let result: FuturesDataResult<FuturesRawQuote[]>
+    if (snapshot !== undefined) {
+      const rows = symbols.flatMap(symbol => {
+        const quote = snapshot.get(symbol)
+        return quote === undefined ? [] : [{ ...quote }]
+      })
+      const missing = symbols.filter(symbol => !snapshot.has(symbol))
+      const perSymbol = missing.map(symbol => snapshotFailures?.get(symbol)).filter((item): item is NonNullable<typeof item> => item !== undefined)
+      const notices = [...new Set(perSymbol.flatMap(item => item.notice === undefined ? [] : [item.notice]))]
+      const noticeCode = perSymbol.find(item => item.noticeCode !== undefined)?.noticeCode
+      if (rows.length > 0) {
+        result = {
+          state: 'ok',
+          value: rows,
+          ...(missing.length === 0 ? {} : { notice: notices.join('；') || '部分合约本轮无可用行情' }),
+          ...(noticeCode === undefined ? {} : { noticeCode }),
+        }
+      } else {
+        const hasFailed = perSymbol.some(item => item.state === 'failed')
+        const state = perSymbol.length > 0
+          ? (hasFailed ? 'failed' : perSymbol.every(item => item.state === 'denied') ? 'denied' : 'failed')
+          : (snapshotFailure?.state === 'denied' ? 'denied' : snapshotFailure?.state ?? 'failed')
+        result = {
+          state,
+          value: [],
+          notice: notices.join('；') || snapshotFailure?.notice || '本轮行情不可用',
+          ...(noticeCode === undefined && snapshotFailure?.noticeCode === undefined ? {} : { noticeCode: noticeCode ?? snapshotFailure?.noticeCode }),
+        }
+      }
+    } else {
+      result = await this.callBatched(symbols, batch => this.options.data.quotes(batch))
+    }
     this.noteDataProblem(result)
     const quotes = new Map<string, QuoteInput>()
     for (const row of result.value ?? []) {
@@ -533,6 +607,27 @@ export class FuturesService {
     const symbols = this.symbolsInPlay(state)
     if (symbols.length === 0) return { prices: {}, source: 'daily' }
     const result = await this.callBatched(symbols, batch => this.options.data.closes(batch, state.tradeDate))
+    // The shared hub resolves K-line → minutes → latest quote per contract and
+    // freezes the final price. Its answer is authoritative; never fall back a
+    // second time per account, which would break cross-account consistency.
+    const sharedCloses = this.options.data.resolvesCloses === true
+    if (sharedCloses) {
+      const prices: Record<string, number> = {}
+      for (const row of result.value ?? []) {
+        if (row.symbol === undefined || !Number.isFinite(row.close) || row.close <= 0) continue
+        prices[row.symbol] = row.close
+      }
+      const missing = symbols.filter(symbol => prices[symbol] === undefined)
+      if (missing.length === 0) {
+        const rows = result.value ?? []
+        const daily = rows.length > 0 && rows.every(row => row.source === 'daily')
+        return { prices, source: daily ? 'daily' : 'quote' }
+      }
+      const notice = result.notice ?? friendlyDataNotice(result, '部分收盘价缺失，使用最近一次盯市价', this.ts())
+      // Any missing final close makes the day's risk liquidation conservative:
+      // positions without a frozen close must not be force-liquidated at a stale mark.
+      return { prices, source: 'missing', notice }
+    }
     if (result.state !== 'ok') {
       const notice = friendlyDataNotice(result, '收盘价不可用，结算使用最近一次盯市价', this.ts())
       const quoteResult = await this.fetchQuoteMap(symbols)
@@ -560,6 +655,17 @@ export class FuturesService {
   private async fetchOpens(state: FuturesAccountState): Promise<{ prices: Record<string, number>; notice?: string }> {
     const symbols = this.symbolsInPlay(state)
     if (symbols.length === 0) return { prices: {} }
+    const sharedOpens = this.options.data.opens
+    if (typeof sharedOpens === 'function') {
+      const frozen = await sharedOpens.call(this.options.data, symbols, state.tradeDate)
+      const prices: Record<string, number> = {}
+      for (const row of frozen.value ?? []) {
+        if (row.symbol !== undefined && Number.isFinite(row.last) && row.last > 0) prices[row.symbol] = row.last
+      }
+      const missing = symbols.filter(symbol => prices[symbol] === undefined)
+      if (missing.length === 0) return { prices }
+      return { prices, notice: frozen.notice ?? '部分开盘价缺失，沿用上一收盘价' }
+    }
     const quoteResult = await this.fetchQuoteMap(symbols)
     if (quoteResult.state !== 'ok') {
       return { prices: {}, notice: friendlyDataNotice(quoteResult, '开盘价不可用，沿用上一收盘价', this.ts()) }
@@ -569,12 +675,13 @@ export class FuturesService {
 
   private async ensureContracts(tradeDate: string, refresh = false): Promise<ContractCache> {
     const cached = this.contractsCache
-    if (cached !== undefined && cached.tradeDate === tradeDate && !refresh) return cached
+    const sharedIndex = this.options.data.ownsMarketState === true
+    if (!sharedIndex && cached !== undefined && cached.tradeDate === tradeDate && !refresh) return cached
     const nowMs = this.now().getTime()
     // A failed index must not be retried on every tick: the table changes once
     // a day, so the 5 s beat only burns the gateway quota and logs. A manual
     // refresh still bypasses the window.
-    if (!refresh && this.contractsFailedAt !== undefined && nowMs - this.contractsFailedAt < CONTRACTS_RETRY_MS) {
+    if (!sharedIndex && !refresh && this.contractsFailedAt !== undefined && nowMs - this.contractsFailedAt < CONTRACTS_RETRY_MS) {
       return this.staleContracts(tradeDate, cached, `合约索引暂不可用：${this.contractsFailureNotice ?? '上游暂不可用'}`)
     }
     let result: FuturesDataResult<FuturesContractMeta[]>
@@ -584,7 +691,7 @@ export class FuturesService {
       this.options.logger?.warn(`paper-trading: futures contract index failed: ${String(error)}`)
       result = { state: 'failed', notice: error instanceof Error ? error.message : String(error) }
     }
-    if (result.state === 'ok' && result.value !== undefined) {
+    if ((result.state === 'ok' || result.state === 'stale') && result.value !== undefined) {
       this.contractsFailedAt = undefined
       this.contractsFailureNotice = undefined
       const map = new Map<string, ContractTerms>()
@@ -592,7 +699,7 @@ export class FuturesService {
         if (meta.symbol === undefined || !(meta.multiplier > 0) || !(meta.tickSize > 0)) continue
         map.set(meta.symbol, toTerms(meta))
       }
-      this.contractsCache = { tradeDate, map, state: 'ok' }
+      this.contractsCache = { tradeDate, map, state: result.state === 'ok' ? 'ok' : 'stale', ...(result.notice === undefined ? {} : { notice: result.notice }) }
       return this.contractsCache
     }
     if (result.noticeCode === 'ACCESS_NOT_READY') {
@@ -602,8 +709,10 @@ export class FuturesService {
       return { tradeDate, map: new Map(), state: 'stale', notice: `合约索引暂不可用：${cause}` }
     }
     const cause = friendlyDataNotice(result, '上游暂不可用', this.ts())
-    this.contractsFailedAt = nowMs
-    this.contractsFailureNotice = cause
+    if (!sharedIndex) {
+      this.contractsFailedAt = nowMs
+      this.contractsFailureNotice = cause
+    }
     if (cached !== undefined && cached.tradeDate === tradeDate) {
       // The adapter composes this cause with the raw upstream text, which carries
       // interface names and codes; keep the cache date, run the cause through the
@@ -841,6 +950,8 @@ export class FuturesService {
     this.assertUnlocked()
     const state = await this.sync()
     if (state.blocked) throw this.blocked(state)
+    const plannedSeq = state.lastSeq
+    const plannedDate = state.tradeDate
     // Reject a bad lot before it reaches the ledger: a rejected order with
     // qty <= 0 used to trip the replay invariant and lock the whole account.
     this.assertLotQty(input.qty)
@@ -856,6 +967,7 @@ export class FuturesService {
       const duplicate = Object.values(current.orders).find(order => order.requestId === requestId)
       if (duplicate !== undefined) return { events: [], value: { duplicateId: duplicate.id } }
       if (current.blocked) return { events: [], value: { blocked: true } }
+      if (current.lastSeq !== plannedSeq || current.tradeDate !== plannedDate) return { events: [], value: { stale: true } }
       const result = submit(current, draft, {
         tradeDate: current.tradeDate,
         phase,
@@ -867,6 +979,7 @@ export class FuturesService {
       }, requestId, nowIso)
       return { events: result.events, value: { orderId: result.order?.id } }
     })
+    if (outcome.value.stale === true) throw new FuturesError('INVALID_ARGUMENT', '账户状态已变化，请重试下单')
     if (outcome.value.duplicateId !== undefined) {
       const duplicate = outcome.state.orders[outcome.value.duplicateId]
       if (duplicate === undefined) throw new FuturesError('ORDER_NOT_FOUND', '订单不存在')
@@ -903,7 +1016,55 @@ export class FuturesService {
     return toOrderView(order)
   }
 
-  async tick(): Promise<FuturesTickView> {
+  /**
+   * Read-only demand query for the host round. No upstream request is made
+   * here: the coordinator unions these contracts and refreshes them once
+   * before every account's tick consumes the shared entries.
+   */
+  async quoteDemand(): Promise<string[]> {
+    const state = await this.options.repo.current()
+    if (state.tradeDate === '' || state.blocked || state.lastOpenedDate !== state.tradeDate) return []
+    const symbols = this.symbolsInPlay(state)
+    if (symbols.length === 0) return []
+    const contracts = await this.ensureContracts(state.tradeDate)
+    const nowIso = this.ts()
+    return symbols.filter(symbol => phaseAt(nowIso, state.tradeDate, daySessionsFor(contracts.map.get(symbol))) === 'trading')
+  }
+
+  /**
+   * Read-only opening demand for the host round: accounts that have not opened
+   * today yet, only after the 09:00 day open on that trade date.
+   */
+  async openDemand(): Promise<{ date: string; symbols: string[] } | undefined> {
+    const state = await this.options.repo.current()
+    if (state.tradeDate === '' || state.blocked || state.lastOpenedDate === state.tradeDate) return undefined
+    const now = this.now()
+    if (todayTradeDate(now) !== state.tradeDate) return undefined
+    const shanghai = new Date(now.getTime() + 8 * 3_600_000)
+    if (shanghai.getUTCHours() * 60 + shanghai.getUTCMinutes() < 9 * 60) return undefined
+    const symbols = this.symbolsInPlay(state)
+    return symbols.length === 0 ? undefined : { date: state.tradeDate, symbols }
+  }
+
+  /** Read-only settlement demand for the host round: accounts whose current trade date is due for close. */
+  async closeDemand(): Promise<{ date: string; symbols: string[] } | undefined> {
+    const state = await this.options.repo.current()
+    if (state.tradeDate === '' || state.blocked) return undefined
+    const now = this.now()
+    const today = todayTradeDate(now)
+    const shanghai = new Date(now.getTime() + 8 * 3_600_000)
+    const minutes = shanghai.getUTCHours() * 60 + shanghai.getUTCMinutes()
+    const due = today > state.tradeDate || (today === state.tradeDate && minutes >= 15 * 60 + 30)
+    if (!due) return undefined
+    const symbols = this.symbolsInPlay(state)
+    return symbols.length === 0 ? undefined : { date: state.tradeDate, symbols }
+  }
+
+  async tick(options: {
+    quoteSnapshot?: ReadonlyMap<string, FuturesRawQuote>
+    quoteFailure?: { state: FuturesDataResult<FuturesRawQuote[]>['state']; notice?: string; noticeCode?: string }
+    quoteFailures?: ReadonlyMap<string, { state: 'denied' | 'failed' | 'missing'; notice?: string; noticeCode?: string }>
+  } = {}): Promise<FuturesTickView> {
     const advanced = await this.advanceTo()
     const state = advanced.state
     const notices = [...advanced.notices]
@@ -929,33 +1090,61 @@ export class FuturesService {
     if (tradable.length === 0) {
       return { tradeDate: state.tradeDate, filled: [], expired, notices }
     }
-    // One refresh per gate beat: contract quotes are the expensive part of the
-    // loop, and degraded/failed tries must not hammer the gateway every 5 s.
-    const key = tradable.join(',')
-    const nowMs = this.now().getTime()
-    if (!this.quoteGate.allow(key, nowMs)) {
-      return { tradeDate: state.tradeDate, filled: [], expired, notices }
-    }
-    const quoteResult = await this.fetchQuoteMap(tradable)
-    this.quoteGate.record(key, nowMs, quoteResult.state === 'ok')
+    const fingerprint = (candidate: FuturesAccountState): string => [
+      candidate.tradeDate,
+      candidate.lastSeq,
+      candidate.lastOpenedDate,
+      candidate.blocked ? '1' : '0',
+      Object.keys(candidate.orders).length,
+      Object.keys(candidate.positions).length,
+      candidate.positions[Object.keys(candidate.positions)[0] ?? '']?.symbol ?? '',
+    ].join('|')
+    const plannedFor = fingerprint(state)
+    const quoteResult = await this.fetchQuoteMap(tradable, options.quoteSnapshot, options.quoteFailure, options.quoteFailures)
     if (quoteResult.state !== 'ok') {
       notices.push(friendlyDataNotice(quoteResult, '行情暂不可用', nowIso))
       return { tradeDate: state.tradeDate, filled: [], expired, notices }
     }
-    await this.options.repo.markPrices([...quoteResult.quotes].map(([symbol, quote]) => ({ symbol, last: quote.last })))
-    const ticks = [...quoteResult.quotes].map(([symbol, quote]) => ({ symbol, last: quote.last, tradable: true }))
+    if (quoteResult.notice !== undefined && quoteResult.notice !== '') notices.push(quoteResult.notice)
+    // The fetch may have crossed a settlement boundary or a panel reset.
+    // Re-check the state fingerprint and trading phase before touching marks or
+    // the ledger; a stale round is dropped and recomputed on the next beat.
+    const executionIso = this.ts()
+    const current = await this.options.repo.current()
+    if (fingerprint(current) !== plannedFor) {
+      return { tradeDate: current.tradeDate, filled: [], expired, notices: [...notices, '账户状态已变化，本轮行情已丢弃'] }
+    }
+    const stillTradable = new Set(symbols.filter(symbol => {
+      const sessions = daySessionsFor(contracts.map.get(symbol))
+      return phaseAt(executionIso, current.tradeDate, sessions) === 'trading'
+    }))
+    const ticks = [...quoteResult.quotes]
+      .filter(([symbol]) => stillTradable.has(symbol))
+      .map(([symbol, quote]) => ({ symbol, last: quote.last, tradable: true }))
     if (ticks.length === 0) {
       return { tradeDate: state.tradeDate, filled: [], expired, notices }
     }
-    const outcome = await this.options.repo.transact<{ filled: FuturesOrder[]; notices: string[] }>(current => {
+    const outcome = await this.options.repo.transact<{ filled: FuturesOrder[]; notices: string[]; stale?: boolean }>(base => {
+      if (fingerprint(base) !== plannedFor) return { events: [], value: { filled: [], notices: ['账户状态已变化，本轮行情已丢弃'], stale: true } }
+      const current = base
       if (current.blocked) return { events: [], value: { filled: [], notices: ['账户已锁定，已跳过撮合'] } }
-      const result = engineTick(current, ticks, nowIso)
+      // Mark positions inside the same serialized transaction as matching so a
+      // concurrent settlement/reset can never be overwritten by older quotes.
+      for (const position of Object.values(current.positions)) {
+        const quote = ticks.find(item => item.symbol === position.symbol)
+        if (quote !== undefined && Number.isFinite(quote.last) && quote.last > 0) {
+          position.lastPrice = quantizePrice(quote.last, position.tickSize)
+        }
+      }
+      const result = engineTick(current, ticks, executionIso)
       return { events: result.events, value: { filled: result.filled, notices: result.notices } }
     })
-    const marked = await this.options.repo.markPrices([...quoteResult.quotes].map(([symbol, quote]) => ({ symbol, last: quote.last })))
+    if (outcome.value.stale === true) {
+      return { tradeDate: outcome.state.tradeDate, filled: [], expired, notices: [...notices, ...outcome.value.notices] }
+    }
     return {
-      tradeDate: marked.tradeDate,
-      filled: outcome.value.filled.map(order => toOrderView(marked.orders[order.id] ?? order)),
+      tradeDate: outcome.state.tradeDate,
+      filled: outcome.value.filled.map(order => toOrderView(outcome.state.orders[order.id] ?? order)),
       expired,
       notices: [...notices, ...outcome.value.notices],
     }

@@ -365,7 +365,7 @@ test('browser bundle: futures account switch, four tabs and the futures endpoint
   assert.match(source, /\.pt-workspace-futures/)
   assert.match(source, /function FuturesContractRail/)
   // Futures polling ticks the futures account, never the stock matcher.
-  assert.match(source, /rpc\('futures\/tick'\)/)
+  assert.match(source, /request\('futures\/tick'\)/)
   // Reset asks for the right account and the header keeps the stock switch.
   assert.match(source, /重置期货模拟账户/)
   const stockHeader = sliceBetween('function StockDashboard', 'const PANEL_ID')
@@ -561,8 +561,8 @@ test('browser bundle: the account scope survives re-renders', () => {
 test('browser bundle: the panel remembers its account beside the accounts', () => {
   // A desktop host serves each run from a fresh origin, so localStorage alone
   // would reopen the panel on the default account every launch.
-  assert.match(source, /view\.currentIds\?\.stock \?\? readCurrentAccount\(\)/)
-  assert.match(source, /request\('accounts\/select', \{ kind: 'stock', id: currentAccountId \}\)/)
+  assert.match(source, /view\.currentIds\?\.\[kind\] \?\? readCurrentAccount\(kind\)/)
+  assert.match(source, /request\('accounts\/select', \{ kind, id: currentAccountId \}\)/)
   // The stored id is compared, not re-sent: opening the panel must not write.
   assert.match(source, /if \(currentAccountId !== rememberedId\.current\) \{/)
 })
@@ -622,4 +622,19 @@ test('browser bundle: floating P&L and money-market rows explain their calculati
   assert.match(source, /\.pt-help:hover, \.pt-help:focus/)
   // The bubble must escape the scrollable book instead of being clipped by it.
   assert.match(source, /\.pt-help-pop \{ position:fixed;[^}]*pointer-events:none/)
+})
+
+test('browser bundle: futures accounts share the picker, carry their own scope and keep global calls unscoped', () => {
+  assert.match(source, /function useAccountRegistry\(\{ kind = 'stock'/)
+  assert.match(source, /view\.currentIds\?\.\[kind\] \?\? readCurrentAccount\(kind\)/)
+  assert.match(source, /request\('accounts\/create', \{\s*kind,/)
+  assert.match(source, /h\(AccountPicker, \{\s*accounts: futuresAccounts,[\s\S]*?defaultId: 'futures',\s*allowNotes: false,/)
+  assert.match(source, /function FuturesDashboard[\s\S]*?request\('futures\/account\/get'\)/)
+  assert.match(source, /function FuturesDashboard[\s\S]*?request\('futures\/positions'\)/)
+  assert.match(source, /const global = endpoint\.startsWith\('accounts\/'\) \|\| endpoint === 'health'/)
+  assert.match(source, /endpoint === 'market\/data-source' \|\| endpoint === 'market\/bars'/)
+  assert.match(source, /endpoint\.startsWith\('futures\/'\) \? target : undefined/)
+  assert.match(source, /function SettingsFuturesCard\(\{ accounts, accountId, view, meta, onAccount/)
+  assert.match(source, /settingsRequest\('futures\/settings\/update', \{ settings: validation\.patch \}, target\)/)
+  assert.match(source, /settingsRequest\('futures\/account\/get', \{\}, id\)/)
 })

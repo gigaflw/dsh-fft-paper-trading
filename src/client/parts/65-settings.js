@@ -435,13 +435,25 @@
       )
     }
 
-    /** Futures settings: one fixed account, no selector and no starting cash. */
-    function SettingsFuturesCard({ view, meta, onDirtyChange }) {
+    /** Futures settings for one selected account; no starting cash here. */
+    function SettingsFuturesCard({ accounts, accountId, view, meta, onAccount, onDirtyChange, onSaved }) {
       const [draft, setDraft] = useState(null)
       const [loadedFor, setLoadedFor] = useState(null)
       const [saved, setSaved] = useState('')
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
+      const alive = useRef(true)
+      const requestSeq = useRef(0)
+      const selected = useRef(accountId)
+      selected.current = accountId
+      useEffect(() => {
+        alive.current = true
+        requestSeq.current += 1
+        setBusy(false)
+        setSaved('')
+        setError('')
+        return () => { alive.current = false }
+      }, [accountId])
       useEffect(() => {
         if (view === null) {
           setDraft(null)
@@ -470,42 +482,67 @@
       const disabled = busy || locked || blocked
       const set = (key, value) => { setSaved(''); setDraft(current => ({ ...current, [key]: value })) }
       const save = async () => {
-        if (!valid || disabled || !dirty) return
+        if (!valid || disabled || !dirty || accountId === '') return
+        const target = accountId
+        const run = ++requestSeq.current
         setBusy(true)
         setError('')
         setSaved('')
         try {
-          const next = await settingsRequest('futures/settings/update', { settings: validation.patch })
+          const next = await settingsRequest('futures/settings/update', { settings: validation.patch }, target)
+          if (!alive.current || run !== requestSeq.current || selected.current !== target) return
           setDraft(settingsFuturesDraft(next))
           setLoadedFor(next)
           setSaved('已保存')
+          onSaved?.()
         } catch (cause) {
-          setError(cause?.message ?? '保存失败')
+          if (alive.current && run === requestSeq.current && selected.current === target) {
+            setError(cause?.message ?? '保存失败')
+            if (cause?.code === 'ACCOUNT_ARCHIVED' || cause?.code === 'ACCOUNT_LOCKED') onSaved?.()
+          }
         } finally {
-          setBusy(false)
+          if (alive.current && run === requestSeq.current) setBusy(false)
         }
       }
       const reset = async () => {
-        if (disabled) return
+        if (disabled || accountId === '') return
         if (!window.confirm('恢复为内置默认期货参数？')) return
+        const target = accountId
+        const run = ++requestSeq.current
         setBusy(true)
         setError('')
         try {
-          const next = await settingsRequest('futures/settings/update', { reset: true })
+          const next = await settingsRequest('futures/settings/update', { reset: true }, target)
+          if (!alive.current || run !== requestSeq.current || selected.current !== target) return
           setDraft(settingsFuturesDraft(next))
           setLoadedFor(next)
           setSaved('已恢复默认')
+          onSaved?.()
         } catch (cause) {
-          setError(cause?.message ?? '恢复失败')
+          if (alive.current && run === requestSeq.current && selected.current === target) {
+            setError(cause?.message ?? '恢复失败')
+            if (cause?.code === 'ACCOUNT_ARCHIVED' || cause?.code === 'ACCOUNT_LOCKED') onSaved?.()
+          }
         } finally {
-          setBusy(false)
+          if (alive.current && run === requestSeq.current) setBusy(false)
         }
+      }
+      const options = (accounts ?? []).map(item => ({ value: item.id, label: item.name }))
+      const changeAccount = id => {
+        if (id === accountId) return
+        if (dirty && !window.confirm('当前修改尚未保存，切换账户会丢弃。继续？')) return
+        onAccount(id)
       }
       return h('div', { className: 'pst-card' },
         h('div', { className: 'pst-card-head' },
           h('h3', { className: 'pst-card-title' }, '期货账户'),
           h(SettingsStatus, { state: locked ? 'locked' : blocked ? 'blocked' : 'normal' }),
         ),
+        options.length > 1 ? h(SettingsSelect, {
+          label: '账户', value: accountId, options,
+          disabled: busy,
+          onChange: changeAccount,
+        }) : null,
         locked ? h('div', { className: 'pst-hint' }, '账户已锁定，设置只读。') : null,
         blocked ? h('div', { className: 'pst-hint' }, '账本异常，先恢复或重置后才能修改设置。') : null,
         h('div', { className: 'pst-row' },
@@ -560,7 +597,7 @@
       )
     }
 
-    /** Defaults for new stock accounts; futures is a single fixed account. */
+    /** Defaults for new stock accounts; futures accounts use the shipped built-in defaults. */
     function SettingsDefaultsCard({ defaults, onDirtyChange }) {
       const [draft, setDraft] = useState(null)
       const [loadedFor, setLoadedFor] = useState(null)
@@ -701,6 +738,8 @@
       const [scope, setScope] = useState('account')
       const [accounts, setAccounts] = useState([])
       const [accountId, setAccountId] = useState('')
+      const [futuresAccounts, setFuturesAccounts] = useState([])
+      const [futuresId, setFuturesId] = useState('')
       const [stockView, setStockView] = useState(null)
       const [stockMeta, setStockMeta] = useState(null)
       const [futuresView, setFuturesView] = useState(null)
@@ -712,6 +751,10 @@
       const alive = useRef(true)
       const seq = useRef(0)
       const stockSeq = useRef(0)
+      const futuresSeq = useRef(0)
+      const registrySeq = useRef(0)
+      const selectedFutures = useRef('')
+      selectedFutures.current = futuresId
 
       const loadDefaults = async () => {
         try {
@@ -735,14 +778,16 @@
           if (alive.current && run === stockSeq.current) setError(cause?.message ?? '读取账户设置失败')
         }
       }
-      const loadFutures = async (known = null) => {
+      const loadFutures = async (id, known = null) => {
+        if (!id) return
+        const run = ++futuresSeq.current
         try {
-          const view = await settingsRequest('futures/account/get')
-          if (!alive.current) return
+          const view = await settingsRequest('futures/account/get', {}, id)
+          if (!alive.current || run !== futuresSeq.current) return
           setFuturesView(view)
-          if (known !== null) setFuturesMeta(known.find(item => item.kind === 'futures') ?? null)
+          if (known !== null) setFuturesMeta(known.find(item => item.id === id) ?? null)
         } catch (cause) {
-          if (alive.current) setError(cause?.message ?? '读取期货设置失败')
+          if (alive.current && run === futuresSeq.current) setError(cause?.message ?? '读取期货设置失败')
         }
       }
       const load = async () => {
@@ -754,13 +799,18 @@
           if (!alive.current || run !== seq.current) return
           const all = list.accounts ?? []
           const visible = all.filter(item => item.kind === 'stock')
+          const visibleFutures = all.filter(item => item.kind === 'futures')
           setAccounts(visible)
-          setFuturesMeta(all.find(item => item.kind === 'futures') ?? null)
+          setFuturesAccounts(visibleFutures)
           const stored = settingsAccountOf()
           const next = visible.some(item => item.id === stored) ? stored : (visible[0]?.id ?? '')
           setAccountId(next)
           setStockMeta(visible.find(item => item.id === next) ?? null)
-          await Promise.all([loadDefaults(), loadStock(next, visible), loadFutures(all)])
+          const storedFutures = list.currentIds?.futures ?? readCurrentAccount('futures')
+          const nextFutures = visibleFutures.some(item => item.id === storedFutures) ? storedFutures : (visibleFutures[0]?.id ?? '')
+          setFuturesId(nextFutures)
+          setFuturesMeta(visibleFutures.find(item => item.id === nextFutures) ?? null)
+          await Promise.all([loadDefaults(), loadStock(next, visible), loadFutures(nextFutures, visibleFutures)])
         } catch (cause) {
           if (alive.current) setError(cause?.message ?? '读取设置失败')
         } finally {
@@ -782,7 +832,7 @@
         if (key === 'defaults') void loadDefaults()
         else {
           if (accountId !== '') void loadStock(accountId, accounts)
-          void loadFutures()
+          if (futuresId !== '') void loadFutures(futuresId, futuresAccounts)
         }
       }
       const switchAccount = async id => {
@@ -791,6 +841,45 @@
         setStockView(null)
         await loadStock(id)
       }
+      const switchFuturesAccount = async id => {
+        registrySeq.current += 1
+        setFuturesId(id)
+        setFuturesMeta(futuresAccounts.find(item => item.id === id) ?? null)
+        setFuturesView(null)
+        await loadFutures(id, futuresAccounts)
+      }
+      /** After a save/reset re-read the registry so archival or locks from elsewhere are reflected. */
+      const refreshFuturesRegistry = async () => {
+        const requestedFor = futuresId
+        const run = ++registrySeq.current
+        try {
+          const list = await settingsRequest('accounts/list', { includeArchived: false })
+          if (!alive.current || run !== registrySeq.current || selectedFutures.current !== requestedFor) return
+          const visibleFutures = (list.accounts ?? []).filter(item => item.kind === 'futures')
+          setFuturesAccounts(visibleFutures)
+          const next = visibleFutures.some(item => item.id === requestedFor) ? requestedFor : (visibleFutures[0]?.id ?? '')
+          if (next !== requestedFor) {
+            setFuturesId(next)
+            setFuturesView(null)
+            await loadFutures(next, visibleFutures)
+          } else {
+            setFuturesMeta(visibleFutures.find(item => item.id === next) ?? null)
+          }
+        } catch {
+          // A transient metadata failure leaves the card on its last known account.
+        }
+      }
+      useEffect(() => {
+        const refresh = () => {
+          if (document.visibilityState === 'visible' && scope === 'account') void refreshFuturesRegistry()
+        }
+        window.addEventListener('focus', refresh)
+        document.addEventListener('visibilitychange', refresh)
+        return () => {
+          window.removeEventListener('focus', refresh)
+          document.removeEventListener('visibilitychange', refresh)
+        }
+      })
       return h('section', { className: 'pst-root', 'aria-label': '模拟交易设置' },
         h('style', null, SETTINGS_SECTION_CSS),
         h('div', { className: 'pst-head' },
@@ -819,13 +908,15 @@
               onDirtyChange: value => setDirty(current => current.stock === value ? current : { ...current, stock: value }),
             }),
             h(SettingsFuturesCard, {
-              view: futuresView, meta: futuresMeta,
+              accounts: futuresAccounts, accountId: futuresId, view: futuresView, meta: futuresMeta,
+              onAccount: id => void switchFuturesAccount(id),
+              onSaved: () => void refreshFuturesRegistry(),
               onDirtyChange: value => setDirty(current => current.futures === value ? current : { ...current, futures: value }),
             }),
           )
           : h('div', { className: 'pst-grid', 'data-single': 'true' },
             h(SettingsDefaultsCard, { defaults, onDirtyChange: value => setDirty(current => current.defaults === value ? current : { ...current, defaults: value }) }),
-            h('div', { className: 'pst-hint' }, '期货账户固定唯一，不参与新建默认。'),
+            h('div', { className: 'pst-hint' }, '新账户默认只作用于之后新建的股票账户；期货账户使用内置默认参数。'),
           ),
         ),
       )

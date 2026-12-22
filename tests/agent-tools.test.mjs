@@ -143,8 +143,8 @@ test('each tool declares only the parameters it reads', () => {
   assert.deepEqual(stock.paper_stock_order.parameters.required.slice().sort(), ['qty', 'side', 'symbol', 'type'])
 
   const futures = collect(registerFuturesTools, {})
-  assert.deepEqual(Object.keys(futures.paper_futures_account.parameters.properties).sort(), ['confirm', 'reset'])
-  assert.deepEqual(Object.keys(futures.paper_futures_order.parameters.properties).sort(), ['limitPrice', 'note', 'offset', 'price', 'qty', 'requestId', 'side', 'symbol', 'type'])
+  assert.deepEqual(Object.keys(futures.paper_futures_account.parameters.properties).sort(), ['account', 'confirm', 'reset'])
+  assert.deepEqual(Object.keys(futures.paper_futures_order.parameters.properties).sort(), ['account', 'limitPrice', 'note', 'offset', 'price', 'qty', 'requestId', 'side', 'symbol', 'type'])
 })
 
 test('paper_stock_market declares and forwards the search limit', async () => {

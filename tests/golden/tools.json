@@ -307,7 +307,7 @@
         "initialCash": 200000
       },
       "result": {
-        "summary": "已创建账户「工具账户」（<id1>），初始资金 200000 元。交易时把 account 设成这个账户名或 id。",
+        "summary": "已创建股票账户「工具账户」（<id1>），初始资金 200000 元。交易时把 account 设成这个账户名或 id。",
         "data": {
           "id": "<id1>",
           "kind": "stock",
@@ -326,10 +326,11 @@
         "action": "list"
       },
       "result": {
-        "summary": "账本 <home>/paper-trading/default/events.jsonl（股票）\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
+        "summary": "账户「默认账户」（default） · 股票 · 账本 <home>/paper-trading/default/events.jsonl\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
         "data": {
           "account": "stock",
           "accountId": "default",
+          "accountName": "默认账户",
           "path": "<home>/paper-trading/default/events.jsonl",
           "blocked": false,
           "ledgerVersion": 6,
@@ -345,10 +346,11 @@
         "account": "工具账户"
       },
       "result": {
-        "summary": "账本 <home>/paper-trading/<id1>/events.jsonl（<id1>）\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
+        "summary": "账户「工具账户」（<id1>） · 股票 · 账本 <home>/paper-trading/<id1>/events.jsonl\n账户正常\n当前版本 v6 · 快照 0 份（可恢复 0 份）\n没有可恢复的快照：只能导出账本或重置账户",
         "data": {
           "account": "stock",
           "accountId": "<id1>",
+          "accountName": "工具账户",
           "path": "<home>/paper-trading/<id1>/events.jsonl",
           "blocked": false,
           "ledgerVersion": 6,
@@ -361,7 +363,7 @@
       "tool": "paper_futures_contracts",
       "args": {},
       "result": {
-        "summary": "RB2611.SHFE 螺纹钢2611 乘数 10 tick 1 保证金率 10.00% 到期 2027-01-15",
+        "summary": "期货账户：期货账户（futures）\nRB2611.SHFE 螺纹钢2611 乘数 10 tick 1 保证金率 10.00% 到期 2027-01-15",
         "data": {
           "state": "ok",
           "contracts": [
@@ -376,7 +378,9 @@
               "tradeHours": "上午9:00-11:30,下午13:30-15:00,下午21:00-23:00(夜盘)",
               "deListDate": "2027-01-15"
             }
-          ]
+          ],
+          "accountId": "futures",
+          "accountName": "期货账户"
         }
       }
     },
@@ -389,7 +393,7 @@
         ]
       },
       "result": {
-        "summary": "RB2611.SHFE 螺纹钢2611 最新 3200 昨结 3150 成交量 1000 持仓量 5000",
+        "summary": "期货账户：期货账户（futures）\nRB2611.SHFE 螺纹钢2611 最新 3200 昨结 3150 成交量 1000 持仓量 5000",
         "data": {
           "state": "ok",
           "quotes": [
@@ -403,7 +407,9 @@
               "marketTs": "<ts>",
               "source": "ftshare"
             }
-          ]
+          ],
+          "accountId": "futures",
+          "accountName": "期货账户"
         }
       }
     },
@@ -418,7 +424,7 @@
         "qty": 1
       },
       "result": {
-        "summary": "预览：多开 RB2611.SHFE 1 手 @ 3200\n名义金额 32000.00 · 保证金 3200.00 · 手续费 5.00 · 占用后可用 996795.00\n最大可开 312 手 · 可平 0 手 · 风险度 0.32%\n涨跌停 2900–3400\n时段 trading · 可成交",
+        "summary": "期货账户：期货账户（futures）\n预览：多开 RB2611.SHFE 1 手 @ 3200\n名义金额 32000.00 · 保证金 3200.00 · 手续费 5.00 · 占用后可用 996795.00\n最大可开 312 手 · 可平 0 手 · 风险度 0.32%\n涨跌停 2900–3400\n时段 trading · 可成交",
         "data": {
           "symbol": "RB2611.SHFE",
           "side": "long",
@@ -458,7 +464,9 @@
             "canMatch": true,
             "nextBoundary": "<ts>"
           },
-          "warnings": []
+          "warnings": [],
+          "accountId": "futures",
+          "accountName": "期货账户"
         }
       }
     },
@@ -474,7 +482,7 @@
         "requestId": "tool-fut-1"
       },
       "result": {
-        "summary": "已成交：多开 RB2611.SHFE 1 手 · 成交价 3200 · 手续费 5.00",
+        "summary": "期货账户：期货账户（futures）\n已成交：多开 RB2611.SHFE 1 手 · 成交价 3200 · 手续费 5.00",
         "data": {
           "id": "ord-2026-11-16-3",
           "requestId": "tool-fut-1",
@@ -490,7 +498,9 @@
           "filledAt": "<ts>",
           "fillPrice": 3200,
           "marginCents": 320000,
-          "feesCents": 500
+          "feesCents": 500,
+          "accountId": "futures",
+          "accountName": "期货账户"
         }
       }
     },
@@ -501,7 +511,7 @@
         "period": "all"
       },
       "result": {
-        "summary": "期货复盘 · 成交 1 笔（开 1 / 平 0，盈 0 / 亏 0）\n已实现盈亏 0.00 · 手续费合计 5.00 · 最大回撤 0.00%\n分品种：rb 1 笔 0.00",
+        "summary": "期货账户：期货账户（futures）\n期货复盘 · 成交 1 笔（开 1 / 平 0，盈 0 / 亏 0）\n已实现盈亏 0.00 · 手续费合计 5.00 · 最大回撤 0.00%\n分品种：rb 1 笔 0.00",
         "data": {
           "equityCurve": [
             {
@@ -525,7 +535,9 @@
               "tradeCount": 1,
               "realizedPnl": 0
             }
-          ]
+          ],
+          "accountId": "futures",
+          "accountName": "期货账户"
         }
       }
     }

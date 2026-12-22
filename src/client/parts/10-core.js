@@ -425,18 +425,23 @@
 
     /** Remember the account the human looked at last; the panel re-selects it. */
     const CURRENT_ACCOUNT_KEY = 'ft-paper-trading.current-account.v1'
+    const CURRENT_FUTURES_ACCOUNT_KEY = 'ft-paper-trading.current-futures-account.v1'
 
-    function readCurrentAccount() {
+    function currentAccountKey(kind) {
+      return kind === 'futures' ? CURRENT_FUTURES_ACCOUNT_KEY : CURRENT_ACCOUNT_KEY
+    }
+
+    function readCurrentAccount(kind = 'stock') {
       try {
-        return window.localStorage.getItem(CURRENT_ACCOUNT_KEY) ?? ''
+        return window.localStorage.getItem(currentAccountKey(kind)) ?? ''
       } catch {
         return ''
       }
     }
 
-    function writeCurrentAccount(id) {
+    function writeCurrentAccount(id, kind = 'stock') {
       try {
-        window.localStorage.setItem(CURRENT_ACCOUNT_KEY, id)
+        window.localStorage.setItem(currentAccountKey(kind), id)
       } catch {
         // A private window loses the preference, not the panel.
       }
@@ -595,15 +600,17 @@
     })
 
     /**
-     * Send one RPC. `account` names the stock ledger for account-scoped
-     * endpoints; the caller decides it (the stock dashboard keeps the selection
-     * in a ref owned by its mount), so nothing here depends on module state.
-     * Futures ledgers and the account registry have no account dimension of
-     * their own and never receive the field.
+     * Send one RPC. `account` names the ledger for account-scoped endpoints;
+     * the caller decides it (each dashboard keeps its selection in a ref owned
+     * by its mount). Registry endpoints and `market/data-source` are global and
+     * never receive an account; the futures wrapper only stamps `futures/*`.
      */
     async function rpc(endpoint, payload, account) {
       const requestBody = { endpoint, payload: payload ?? {} }
-      if (account !== null && account !== undefined && !endpoint.startsWith('futures/') && !endpoint.startsWith('accounts/')) {
+      const global = endpoint.startsWith('accounts/') || endpoint === 'health'
+        || endpoint === 'market/data-source' || endpoint === 'market/bars'
+        || endpoint === 'market/search' || endpoint === 'market/list'
+      if (account !== null && account !== undefined && !global) {
         requestBody.account = account
       }
       const response = await fetch(ROUTE, {

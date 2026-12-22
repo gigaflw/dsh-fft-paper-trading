@@ -19,7 +19,7 @@ import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AccountKind, AccountMeta, AccountsView } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
-import { FUTURES_ACCOUNT_ID } from '../futures-contract.js'
+import { DEFAULT_FUTURES_SETTINGS, FUTURES_ACCOUNT_ID } from '../futures-contract.js'
 import { PaperError } from '../service/errors.js'
 import { paperRoot } from './paths.js'
 import { writeFileAtomic } from './atomic-file.js'
@@ -193,7 +193,7 @@ export class AccountRegistry {
       } catch {
         continue
       }
-      const kind: AccountKind = entry === FUTURES_ACCOUNT_ID ? 'futures' : 'stock'
+      const kind: AccountKind = entry === FUTURES_ACCOUNT_ID || entry.startsWith('fut-') ? 'futures' : 'stock'
       state.accounts.push({ id: entry, kind, name: entry, createdAt: this.now().toISOString(), archived: false, locked: false })
       changed = true
     }
@@ -240,9 +240,14 @@ export class AccountRegistry {
   private async mutate(task: (state: AccountsFile) => void): Promise<void> {
     await this.enqueue(async () => {
       const state = await this.ready()
-      task(state)
-      state.updatedAt = this.now().toISOString()
-      await this.save(state)
+      // Work on a copy and swap only after the atomic save succeeds: a full
+      // disk or failed rename must not leave an in-memory account that the
+      // registry never persisted.
+      const next = structuredClone(state)
+      task(next)
+      next.updatedAt = this.now().toISOString()
+      await this.save(next)
+      this.state = next
     })
   }
 
@@ -316,6 +321,22 @@ export class AccountRegistry {
     throw new PaperError('ACCOUNT_NOT_FOUND', `没有名为「${reference}」的账户`)
   }
 
+  /** Resolve an account without a kind: an id always wins; a name must be unique across both kinds. */
+  async resolveAny(reference: string): Promise<AccountMeta> {
+    const state = await this.ready()
+    if (typeof reference !== 'string' || reference.trim() === '') {
+      throw new PaperError('INVALID_ARGUMENT', '账户名不能为空')
+    }
+    const byId = state.accounts.find(item => item.id === reference)
+    if (byId !== undefined) return byId
+    const byName = state.accounts.filter(item => item.name === reference)
+    if (byName.length === 1) return byName[0] as AccountMeta
+    if (byName.length > 1) {
+      throw new PaperError('INVALID_ARGUMENT', `账户名「${reference}」不唯一，请改用账户 id：${byName.map(item => item.id).join('、')}`)
+    }
+    throw new PaperError('ACCOUNT_NOT_FOUND', `没有名为「${reference}」的账户`)
+  }
+
   private requireDefault(state: AccountsFile, kind: AccountKind): AccountMeta {
     const id = kind === 'futures' ? FUTURES_ACCOUNT_ID : DEFAULT_ACCOUNT_ID
     const meta = state.accounts.find(item => item.id === id)
@@ -326,6 +347,13 @@ export class AccountRegistry {
   async create(input: { name: string; kind?: AccountKind; initialCashCents?: number; cashAnnualRate?: number }): Promise<AccountMeta> {
     const kind = input.kind ?? 'stock'
     const name = validateName(input.name)
+    if (input.initialCashCents !== undefined
+      && (!Number.isSafeInteger(input.initialCashCents) || input.initialCashCents <= 0)) {
+      throw new PaperError('INVALID_ARGUMENT', '初始资金必须是大于 0 的整数分')
+    }
+    if (kind === 'futures' && input.cashAnnualRate !== undefined) {
+      throw new PaperError('INVALID_ARGUMENT', '期货账户不支持现金年利率')
+    }
     // Snapshot once: a later edit to the profile defaults must not change what
     // this account was created with. Reading outside the write queue keeps the
     // registry mutation synchronous with respect to other writers.
@@ -335,14 +363,18 @@ export class AccountRegistry {
       const live = state.accounts.filter(item => item.kind === kind)
       const limit = this.options.limits?.maxPerKind ?? MAX_ACCOUNTS_PER_KIND
       if (live.length >= limit) throw new PaperError('ACCOUNT_LIMIT', `账户数量已达上限 ${limit}`)
+      if (kind === 'futures') validateFuturesName(state, name)
+      const initialCashCents = kind === 'futures'
+        ? Math.round(input.initialCashCents ?? DEFAULT_FUTURES_SETTINGS.initialCashCents)
+        : (input.initialCashCents === undefined ? undefined : Math.round(input.initialCashCents))
       created = {
-        id: this.nextId(state),
+        id: this.nextId(state, kind),
         kind,
         name,
         createdAt: this.now().toISOString(),
         archived: false,
         locked: false,
-        ...(input.initialCashCents !== undefined ? { initialCashCents: Math.round(input.initialCashCents) } : {}),
+        ...(initialCashCents !== undefined ? { initialCashCents } : {}),
         ...(input.cashAnnualRate !== undefined && Number.isFinite(input.cashAnnualRate) && input.cashAnnualRate > 0
           ? { cashAnnualRate: Math.min(1, input.cashAnnualRate) }
           : {}),
@@ -352,38 +384,49 @@ export class AccountRegistry {
     })
     // Materialise the directory now: a registered account without a directory
     // would look "missing" until its ledger is first opened.
-    await mkdir(join(this.root, (created as AccountMeta).id), { recursive: true })
+    const createdId = (created as AccountMeta).id
+    try {
+      await mkdir(join(this.root, createdId), { recursive: true })
+    } catch (error) {
+      // Roll back the registry entry when the ledger directory cannot be made.
+      await this.mutate(state => {
+        state.accounts = state.accounts.filter(item => item.id !== createdId)
+      }).catch(() => undefined)
+      throw error
+    }
     return publicMeta(created as AccountMeta)
   }
 
-  private nextId(state: AccountsFile): string {
+  private nextId(state: AccountsFile, kind: AccountKind): string {
+    const prefix = kind === 'futures' ? 'fut-' : 'acc-'
+    const taken = (id: string): boolean => state.accounts.some(item => item.id === id || item.name === id)
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      const id = `acc-${Math.random().toString(36).slice(2, 8)}`
-      if (!state.accounts.some(item => item.id === id)) return id
+      const id = `${prefix}${Math.random().toString(36).slice(2, 8)}`
+      if (!taken(id)) return id
     }
-    return `acc-${this.now().getTime().toString(36)}`
+    let fallback = `${prefix}${this.now().getTime().toString(36)}`
+    while (taken(fallback)) fallback = `${prefix}${Math.random().toString(36).slice(2, 8)}`
+    return fallback
   }
 
   /** Change the display name only; the directory id never moves. */
   async rename(reference: string, name: string): Promise<AccountMeta> {
-    const target = await this.resolve(reference)
-    if (target.id === FUTURES_ACCOUNT_ID) {
-      // The futures plane has a fixed panel and never reads the registry name,
-      // so renaming it would only create misleading metadata.
-      throw new PaperError('INVALID_ARGUMENT', '期货账户名称固定，不可改名')
-    }
+    const target = await this.resolveAny(reference)
     const next = validateName(name)
     await this.mutate(state => {
+      if (target.kind === 'futures') validateFuturesName(state, next)
       const meta = state.accounts.find(item => item.id === target.id) as AccountMeta
       meta.name = next
     })
-    return publicMeta((await this.resolve(target.id)) as AccountMeta)
+    return publicMeta((await this.resolveAny(target.id)) as AccountMeta)
   }
 
   /** Flip a boolean flag on one account; used by archive/lock and their inverses. */
   private async setFlag(reference: string, patch: Partial<Pick<AccountMeta, 'archived' | 'locked'>>): Promise<AccountMeta> {
-    const target = await this.resolve(reference)
-    if (patch.archived === true && (target.id === DEFAULT_ACCOUNT_ID || target.id === FUTURES_ACCOUNT_ID)) {
+    const target = await this.resolveAny(reference)
+    const isDefault = (target.kind === 'futures' && target.id === FUTURES_ACCOUNT_ID)
+      || (target.kind === 'stock' && target.id === DEFAULT_ACCOUNT_ID)
+    if (patch.archived === true && isDefault) {
       // Archiving the default would leave the panel without a picker entry that
       // can never be selected back; the default account stays available.
       throw new PaperError('INVALID_ARGUMENT', `默认账户不能归档（${target.name}）`)
@@ -392,7 +435,7 @@ export class AccountRegistry {
       const meta = state.accounts.find(item => item.id === target.id) as AccountMeta
       Object.assign(meta, patch)
     })
-    return publicMeta((await this.resolve(target.id)) as AccountMeta)
+    return publicMeta((await this.resolveAny(target.id)) as AccountMeta)
   }
 
   archive(reference: string): Promise<AccountMeta> {
@@ -419,6 +462,17 @@ function validateName(value: unknown): string {
   if (name === '') throw new PaperError('INVALID_ARGUMENT', '账户名不能为空')
   if ([...name].length > ACCOUNT_NAME_MAX) throw new PaperError('INVALID_ARGUMENT', `账户名不能超过 ${ACCOUNT_NAME_MAX} 个字符`)
   return name
+}
+
+/** Futures display names must never shadow an id, a family keyword or a generated-id prefix. */
+function validateFuturesName(state: AccountsFile, name: string): void {
+  const reservedKeywords = new Set(['stock', 'futures'])
+  if (reservedKeywords.has(name) || name.startsWith('acc-') || name.startsWith('fut-')) {
+    throw new PaperError('INVALID_ARGUMENT', `账户名「${name}」是保留名，请换一个名称`)
+  }
+  if (state.accounts.some(item => item.id === name)) {
+    throw new PaperError('INVALID_ARGUMENT', `账户名「${name}」与已有账户 id 相同，请换一个名称`)
+  }
 }
 
 /** v1 wrote `archived` + bindings, v2 added the note, v3 dropped it, v4 renames `hidden` back to `archived`. */

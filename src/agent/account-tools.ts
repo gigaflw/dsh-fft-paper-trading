@@ -8,25 +8,13 @@
  * @module @dsh-ft/dsh-fft-paper-trading/agent/account-tools
  */
 
-import type { ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
+import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { defineJsonTool as defineTool } from './json-tools.js'
+import { toolBase, type ToolsLike } from './tool-shared.js'
 import type { AccountMeta } from '../contract.js'
 import { PaperError } from '../service/errors.js'
 import type { AccountRegistry } from '../store/accounts.js'
 import { toolFailure as fail } from './tool-result.js'
-
-export interface ToolsLike {
-  register(tool: unknown): unknown
-}
-
-const outputSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    summary: { type: 'string' },
-    data: { type: 'json' },
-  },
-} as const satisfies ValueSchemaSpec
 
 const param = {
   action: {
@@ -35,8 +23,9 @@ const param = {
   },
   name: { type: 'string', description: '账户名或 id；重名时用 id' },
   newName: { type: 'string', description: 'rename 时的新账户名（允许重名）' },
+  kind: { type: 'string', description: 'create 时的账户类型：stock（股票，默认）或 futures（期货）' },
   initialCash: { type: 'number', description: 'create 时的初始资金（元），不填沿用默认 100 万' },
-  cashAnnualRate: { type: 'number', description: 'create 时的现金年利率（小数，0.017 = 1.7%），不填为 0（不计息）' },
+  cashAnnualRate: { type: 'number', description: 'create 时的现金年利率（小数，0.017 = 1.7%），仅股票账户；期货传此参数会报错' },
   includeArchived: { type: 'boolean', description: 'list 时是否包含已归档账户，默认 false' },
 } as const satisfies ParameterSchemaSpec
 
@@ -44,6 +33,7 @@ const parameters = {
   action: { ...param.action, required: true },
   name: param.name,
   newName: param.newName,
+  kind: param.kind,
   initialCash: param.initialCash,
   cashAnnualRate: param.cashAnnualRate,
   includeArchived: param.includeArchived,
@@ -72,10 +62,7 @@ function renderList(accounts: readonly AccountMeta[], defaults: { stock: string;
 /** Register `paper_account`; it is the only tool that mutates the registry. */
 export function registerAccountTools(tools: ToolsLike, deps: { registry: AccountRegistry }): void {
   tools.register(defineTool({
-    output: {
-      schema: outputSchema,
-      render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String((value as { summary?: string })?.summary ?? '') }],
-    },
+    ...toolBase,
     name: 'paper_account',
     parameters,
     description: '模拟盘账户管理：列出、新建、改名、归档、锁定账户。交易工具用 account 参数指定账户；不传就是默认账户，插件没有「当前账户」概念。备注/笔记只能由人在面板里写。',
@@ -97,13 +84,25 @@ export function registerAccountTools(tools: ToolsLike, deps: { registry: Account
             return { summary: renderList(view.accounts, view.defaultIds), data: view }
           }
           case 'create': {
+            const kind = input.kind === undefined || input.kind === null ? 'stock' : input.kind
+            if (kind !== 'stock' && kind !== 'futures') {
+              throw new PaperError('INVALID_ARGUMENT', 'kind 必须是 stock 或 futures')
+            }
+            if (input.initialCash !== undefined && input.initialCash !== null
+              && (typeof input.initialCash !== 'number' || !Number.isFinite(input.initialCash) || input.initialCash <= 0)) {
+              throw new PaperError('INVALID_ARGUMENT', 'initialCash 必须是正数（元）')
+            }
+            if (kind === 'futures' && input.cashAnnualRate !== undefined && input.cashAnnualRate !== null) {
+              throw new PaperError('INVALID_ARGUMENT', '期货账户不支持现金年利率')
+            }
             const meta = await deps.registry.create({
               name,
+              kind,
               ...(initialCash === undefined ? {} : { initialCashCents: Math.round(initialCash * 100) }),
-              ...(cashAnnualRate === undefined ? {} : { cashAnnualRate }),
+              ...(kind === 'stock' && cashAnnualRate !== undefined ? { cashAnnualRate } : {}),
             })
             return {
-              summary: `已创建账户「${meta.name}」（${meta.id}），初始资金 ${initialCash === undefined ? '默认 100 万' : `${initialCash} 元`}${cashAnnualRate === undefined ? '' : `，现金年利率 ${(cashAnnualRate * 100).toFixed(2)}%`}。交易时把 account 设成这个账户名或 id。`,
+              summary: `已创建${meta.kind === 'futures' ? '期货' : '股票'}账户「${meta.name}」（${meta.id}），初始资金 ${initialCash === undefined ? '默认 100 万' : `${initialCash} 元`}${kind === 'stock' && cashAnnualRate !== undefined ? `，现金年利率 ${(cashAnnualRate * 100).toFixed(2)}%` : ''}。交易时把 account 设成这个账户名或 id。`,
               data: meta,
             }
           }
