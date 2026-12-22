@@ -159,17 +159,19 @@
      * title carries the consequence (realtime vs daily-close pricing).
      */
     const DATA_SOURCE_STATE = {
-      configured: { text: '数据源正常', title: 'FtShare API Key 已配置，可看实时行情' },
+      configured: { text: '数据源正常', title: 'FtShare Key 已配置，可看实时行情' },
       free: {
-        text: '免费档',
-        title: '未配置 FtShare Key：免费档报价取日K收盘，可手填参考价交易',
+        text: '日K参考价',
+        title: '报价取日K收盘，可手填参考价交易；配置 FtShare Key 后可看实时行情',
       },
+      'key-required': { text: '需要 FtShare Key', title: '请先配置 FtShare Key。' },
       none: { text: '无数据源', title: '未安装 FtShare 数据服务，行情不可用；可手填参考价交易' },
       invalid: { text: '数据源无效', title: 'FtShare Key 无法使用；请在「设置」中检查，可手填参考价交易' },
     }
     /** Badge suffix per recorded failure, so the header cannot read 正常 while quotes fail. */
     const DATA_PROBLEM_STATE = {
       'no-key': '未配置 Key',
+      'key-required': '需要 Key',
       'invalid-key': 'Key 无效',
       'plan-denied': '套餐未开通',
       quota: '额度用尽',
@@ -227,15 +229,22 @@
         return {
           id: 'invalid-key', tone: 'error',
           title: 'FtShare 数据源无法使用',
-          detail: `${reason}。在 ${KEY_SETTINGS} 检查 API Key。`,
+          detail: `${reason}。在 ${KEY_SETTINGS} 检查 FtShare Key。`,
+        }
+      }
+      if (status.state === 'key-required') {
+        return {
+          id: 'key-required', tone: 'warn',
+          title: '需要 FtShare Key',
+          detail: `请先配置 FtShare Key，配置后即可继续；入口在 ${KEY_SETTINGS}。`,
         }
       }
       if (status.state === 'free') {
         return {
           id: 'no-key', tone: 'info',
-          // Quotes still work on the free tier (the last daily close), so the
+          // Quotes still work from the last daily close, so the
           // banner cannot say 行情未启用; a key is what adds the realtime feed.
-          title: '免费档：报价取日K收盘',
+          title: '报价取日K收盘',
           detail: `实时行情需 FtShare Key，申请后 → ${KEY_SETTINGS} 填入。`,
         }
       }
@@ -251,12 +260,12 @@
      * rolls back over in at most a day and needs no configuration change.
      */
     const DATA_SOURCE_TONE = {
-      configured: 'success', free: 'warn', none: 'neutral', invalid: 'error',
+      configured: 'success', free: 'warn', 'key-required': 'warn', none: 'neutral', invalid: 'error',
     }
     /** Badge tone per live failure; red stays reserved for a broken credential. */
     const DATA_PROBLEM_TONE = {
       quota: 'warn', 'plan-denied': 'warn', network: 'warn', upstream: 'warn',
-      'invalid-key': 'error', 'no-key': 'warn',
+      'invalid-key': 'error', 'no-key': 'warn', 'key-required': 'warn',
     }
     /** Card title per live failure; the short badge text lives in DATA_PROBLEM_STATE. */
     const DATA_PROBLEM_TITLE = {
@@ -265,22 +274,26 @@
       'invalid-key': 'FtShare 数据源无法使用',
       network: '行情服务暂时不可用',
       upstream: '行情服务上游异常',
-      'no-key': '免费档：报价取日K收盘',
+      'no-key': '报价取日K收盘',
+      'key-required': '需要 FtShare Key',
     }
     /** One sentence per live failure: what the reader can do about it. */
     function dataProblemRemedy(reason, state) {
       // The anonymous channel answers 401 for paid interfaces too, so a keyless
       // reader must not be told their key is broken.
+      if (reason === 'key-required') {
+        return `请先配置 FtShare Key，配置后即可继续；入口在 ${KEY_SETTINGS}。`
+      }
       if (reason === 'invalid-key' && state === 'free') {
-        return `未配置 Key 时匿名通道不放行实时接口；获取 FtShare Key 后到 ${KEY_SETTINGS} 填入。`
+        return `获取 FtShare Key 后到 ${KEY_SETTINGS} 填入。`
       }
       switch (reason) {
         case 'quota':
-          return '配置 API Key 可立即恢复；否则等约 24 小时额度滚动恢复。额度用尽期间取不到报价，挂单不参与撮合。'
+          return '配置 FtShare Key 可立即恢复；否则等约 24 小时额度滚动恢复。额度用尽期间取不到报价，挂单不参与撮合。'
         case 'plan-denied':
           return '可用日K收盘价模拟；配置 Key 或开通套餐后刷新即可。'
         case 'invalid-key':
-          return `在 ${KEY_SETTINGS} 检查 API Key。`
+          return `在 ${KEY_SETTINGS} 检查 FtShare Key。`
         case 'network':
           return '网络或上游超时，稍后重试；账本不受影响。'
         default:

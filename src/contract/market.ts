@@ -3,7 +3,7 @@
  * @module @dsh-ft/dsh-fft-paper-trading/contract/market
  */
 
-export type DataSourceState = 'configured' | 'free' | 'none' | 'invalid'
+export type DataSourceState = 'configured' | 'free' | 'key-required' | 'none' | 'invalid'
 
 /**
  * Why the last market-data call failed, as a code the UI can act on.
@@ -14,6 +14,7 @@ export type DataSourceState = 'configured' | 'free' | 'none' | 'invalid'
  */
 export type DataProblemReason =
   | 'no-key'
+  | 'key-required'
   | 'invalid-key'
   | 'plan-denied'
   | 'quota'

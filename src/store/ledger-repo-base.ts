@@ -75,6 +75,8 @@ export interface LedgerRepoOptions {
   home: string
   accountId: string
   logger?: { warn(message: string): void }
+  /** Optional host readiness gate checked before ledger reads or writes. */
+  ready?: Promise<unknown> | (() => Promise<unknown>)
 }
 
 export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
@@ -99,6 +101,12 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
     return backupsDir(this.options.home, this.options.accountId)
   }
 
+  /** Every externally reachable persistence entry waits on host readiness. */
+  protected async waitReady(): Promise<void> {
+    const gate = this.options.ready
+    await (typeof gate === 'function' ? gate() : gate)
+  }
+
   /** Serialise writes the same way the ledger does; a failed task cannot poison the queue. */
   protected enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.queue.then(task, task)
@@ -107,12 +115,22 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
   }
 
   protected async ensureLoaded(): Promise<S> {
+    // Even an already loaded repository asks the live host gate again, so a
+    // hot-unloaded base stops further local writes until its successor arrives.
+    await this.waitReady()
     if (this.state !== undefined) return this.state
-    if (this.loading === undefined) this.loading = this.loadOnce()
+    if (this.loading === undefined) {
+      const pending = this.loadOnce()
+      this.loading = pending
+      // A failed readiness/read attempt must be retryable; only a fulfilled
+      // load stays cached for the rest of this repository instance.
+      void pending.catch(() => { if (this.loading === pending) this.loading = undefined })
+    }
     return this.loading
   }
 
   private async loadOnce(): Promise<S> {
+    await this.waitReady()
     const { events, skipped } = await this.store.readAll()
     if (skipped > 0) this.warn(`dropped ${skipped} malformed ledger line(s)`)
 
@@ -225,6 +243,7 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
    */
   async replace(events: readonly E[]): Promise<S> {
     return this.enqueue(async () => {
+      await this.waitReady()
       this.assertSequence(undefined, events)
       const result = this.plane.replay([...events], this.options.accountId)
       if (result.issues.length > 0) {
@@ -242,6 +261,7 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
   /** Copy the event file into `backups/`, named after the reset timestamp. */
   async backup(label: string): Promise<boolean> {
     return this.enqueue(async () => {
+      await this.waitReady()
       const stamp = label.replace(/[:.]/g, '-')
       return this.store.backup(`${this.backups()}/events-${stamp}.jsonl`)
     })
@@ -249,11 +269,13 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
 
   /** Raw file text for the export endpoint; `content: null` means "not created yet". */
   async readLedger(): Promise<LedgerFile> {
+    await this.waitReady()
     return { path: resolve(this.store.filePath), content: await this.store.readText() }
   }
 
   /** List snapshots with replay metadata, newest first. */
   async snapshots(): Promise<LedgerSnapshot[]> {
+    await this.waitReady()
     const files = await listSnapshotFiles(this.backups())
     const snapshots: LedgerSnapshot[] = []
     for (const file of files) snapshots.push(await this.inspectSnapshot(file))
@@ -307,7 +329,10 @@ export class LedgerRepoBase<S, E extends StoredLedgerEvent> {
   async restore(name: string): Promise<S> {
     const file = snapshotPath(this.backups(), name)
     return this.enqueue(async () => {
-      await this.ensureLoaded().catch(() => undefined)
+      // Readiness failure is not a damaged ledger: propagate it before any
+      // pre-restore snapshot or ledger replacement.
+      await this.waitReady()
+      await this.ensureLoaded().catch(error => { if (typeof error === 'object' && error !== null && error.code === 'INTERNAL') throw error })
       const { events, skipped } = await readEventsFile<E>(file)
       if (events.length === 0 && skipped === 0) throw new Error(`快照 ${name} 是空的`)
       if (skipped > 0) throw new Error(`快照 ${name} 含 ${skipped} 行无法解析，拒绝恢复`)

@@ -595,3 +595,21 @@ test('closes: minute rows with a bare code still resolve for the minute fallback
   assert.equal(result.value[0].close, 3100)
   assert.equal(result.value[0].source, 'minutes')
 })
+
+test('contracts: cache read, upstream fetch and write all wait for installation readiness', async () => {
+  const home = freshHome()
+  const service = fake((_tool, args) => available(args.page === 1 ? [baseRow({ future_type: null })] : []))
+  let release
+  const ready = new Promise(resolve => { release = resolve })
+  const data = new FtshareFuturesMarketData(service, { ready })
+  let done = false
+  const pending = data.contracts().then(result => { done = true; return result })
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(done, false)
+  assert.equal(service.calls.length, 0)
+  assert.equal(existsSync(join(home, 'paper-trading', 'futures', 'contracts.json')), false)
+  release()
+  const result = await pending
+  assert.equal(result.state, 'ok')
+  assert.equal(existsSync(join(home, 'paper-trading', 'futures', 'contracts.json')), true)
+})

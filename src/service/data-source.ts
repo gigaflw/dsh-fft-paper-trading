@@ -65,7 +65,10 @@ export async function probeDataSource(input: DataSourceProbeInput): Promise<Data
     if (described === undefined) {
       status = { state: 'invalid', message: '无法读取 FtShare Key 状态' }
     } else if (described.configured !== true) {
-      status = { state: 'free' }
+      // New settings hosts expose whether local temporary access is still
+      // available. Older hosts omit `access`: keep the historical free state.
+      const access = asRecord(described.access)
+      status = access?.freeRunAvailable === false ? { state: 'key-required' } : { state: 'free' }
     } else {
       const probe = apiKeyProbe(described)
       if (probe.status !== undefined && UNUSABLE_KEY_STATES.has(probe.status)) {
@@ -136,7 +139,8 @@ export function classifyDataProblem(
   const code = input.noticeCode?.toLowerCase()
   const text = input.notice ?? ''
   let reason: DataProblemReason
-  if (code !== undefined && AUTH_CODES.has(code)) reason = 'invalid-key'
+  if (code === 'ftshare_key_required') reason = 'key-required'
+  else if (code !== undefined && AUTH_CODES.has(code)) reason = 'invalid-key'
   else if (code !== undefined && PLAN_CODES.has(code)) reason = 'plan-denied'
   else if (code !== undefined && QUOTA_CODES.has(code)) reason = 'quota'
   else if (QUOTA_TEXT.test(text)) reason = 'quota'
@@ -163,15 +167,18 @@ export function friendlyDataNotice(
   fallback: string,
   at: string,
 ): string {
+  // A local host service not being ready is neither upstream failure nor a Key problem.
+  if (input.noticeCode === 'ACCESS_NOT_READY') return input.notice ?? fallback
   const problem = classifyDataProblem(input, at)
   switch (problem?.reason) {
-    case 'invalid-key': return '行情需要 API Key（「设置」中配置后重试）'
+    case 'key-required': return '需要 FtShare Key，请在设置页配置后继续。'
+    case 'invalid-key': return '行情需要 FtShare Key（「设置」中配置后重试）'
     // A keyless beginner must not read "套餐" as something they already own: name
     // both routes, since the free tier has no plan at all.
-    case 'plan-denied': return '该行情接口需要配置 API Key 或开通套餐'
+    case 'plan-denied': return '该行情接口需要配置 FtShare Key 或开通套餐'
     // The same reason also covers a keyed account being throttled, so the remedy
     // names the allowance rising instead of assuming no key is configured.
-    case 'quota': return '行情额度已用尽：配置 API Key 或等待额度恢复'
+    case 'quota': return '行情额度已用尽：配置 FtShare Key 或等待额度恢复'
     case 'network': return '行情服务暂时不可用，请稍后重试'
     default: break
   }

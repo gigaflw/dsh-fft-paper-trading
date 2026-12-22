@@ -366,3 +366,23 @@ test('recovery: paper_ledger lists snapshots and restores one for the agent', as
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('stock restore propagates installation readiness before writing any snapshot or ledger', async () => {
+  const home = homeOf('restore-readiness')
+  try {
+    const live = stockOpened()
+    await writeLedger(home, 'default', [live])
+    const before = await readFile(eventsPath(home, 'default'), 'utf8')
+    await mkdir(backupsDir(home, 'default'), { recursive: true })
+    await writeFile(join(backupsDir(home, 'default'), 'events-ready.jsonl'), `${JSON.stringify(live)}\n`)
+    let fail = true
+    const ready = async () => { if (fail) throw new Error('FtShare 设置服务不可用') }
+    const repo = new AccountRepo({ home, accountId: 'default', ready })
+    await assert.rejects(repo.restore('events-ready.jsonl'), /设置服务不可用/)
+    assert.equal(await readFile(eventsPath(home, 'default'), 'utf8'), before)
+    assert.deepEqual(await backups(home, 'default'), ['events-ready.jsonl'], 'no pre-restore snapshot may be written while not ready')
+    fail = false
+    const restored = await repo.restore('events-ready.jsonl')
+    assert.equal(restored.cashCents, live.payload.initialCashCents)
+  } finally { await rm(home, { recursive: true, force: true }) }
+})

@@ -24,10 +24,22 @@ async function withHome(name, body) {
   }
 }
 
-function createContext() {
+function createContext(options = {}) {
   const tools = []
   const routes = []
   const effects = []
+  const installRecords = []
+  const pendingSettings = []
+  const settingsScope = {
+    get: name => name === 'ftshareSettings'
+      ? { installation: {
+        apiVersion: 1,
+        recordStore: (id, version) => { if (options.recordFailure === true || options.shouldFailRecord?.() === true) throw new Error('manifest unavailable'); installRecords.push([id, version]); options.onRecord?.(id, version) },
+        storeVersion: id => id === 'paper.accounts' ? options.accountVersion : undefined,
+      } }
+      : undefined,
+    effect: fn => { fn(); return () => {} },
+  }
   const ctx = {
     logger: () => ({ info() {}, warn() {} }),
     effect(callback) {
@@ -36,7 +48,11 @@ function createContext() {
       return dispose
     },
     inject(dependencies, callback) {
-      if (dependencies.includes('connection')) {
+      if (dependencies.includes('ftshareSettings')) {
+        const deliver = () => callback(settingsScope)
+        if (options.deferInstallation === true) pendingSettings.push(deliver)
+        else deliver()
+      } else if (dependencies.includes('connection')) {
         callback({
           get: () => ({ fetch: { register: route => { routes.push(route); return async () => {} } } }),
           effect: fn => { fn(); return () => {} },
@@ -60,7 +76,7 @@ function createContext() {
   const dispose = async () => {
     for (const fn of effects) await fn()
   }
-  return { ctx, tools, routes, call, dispose }
+  return { ctx, tools, routes, call, dispose, installRecords, deliverInstallation: () => { for (const deliver of pendingSettings.splice(0)) deliver() } }
 }
 
 function countingData(now) {
@@ -574,4 +590,182 @@ test('cache: distributions are memoised per symbol and trade date', async () => 
   const mixed = await cached.distributions(['510300.SH', '600519.SH'], '2026-01-21')
   assert.deepEqual(asked.at(-1), { symbols: ['600519.SH'], date: '2026-01-21' })
   assert.deepEqual(Object.keys(mixed.signals).sort(), ['510300.SH', '600519.SH'])
+})
+
+
+test('installation: fresh paper boot reports its unchanged v4 store through the base service', async () => {
+  await withHome('install-fresh', async home => {
+    const { ctx, call, dispose, installRecords } = createContext()
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, true)
+      assert.deepEqual(installRecords, [['paper.accounts', 4]], 'paper reports only; it never creates the manifest')
+      await assert.rejects(readFile(join(home, '.dsh-fft', 'installation.json')), error => error.code === 'ENOENT')
+      // No provenance field was added to business data and its schema did not change.
+      const accounts = JSON.parse(await readFile(join(home, 'paper-trading', 'accounts.json'), 'utf8'))
+      assert.equal(accounts.version, 4)
+      assert.equal('origin' in accounts, false)
+      assert.deepEqual(Object.keys(accounts).sort(), ['accounts', 'currentIds', 'tickMs', 'updatedAt', 'version'])
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+test('installation: old paper accounts are preserved and only reported once the base service is ready', async () => {
+  await withHome('install-old', async home => {
+    const root = join(home, 'paper-trading')
+    await mkdir(join(root, 'old-account'), { recursive: true })
+    await writeFile(join(root, 'old-account', 'events.jsonl'), '')
+    await writeFile(join(root, 'accounts.json'), JSON.stringify({
+      version: 4, updatedAt: '2025-01-01T00:00:00.000Z', tickMs: 7000,
+      accounts: [
+        { id: 'default', kind: 'stock', name: '默认账户', createdAt: '2025-01-01T00:00:00.000Z', archived: false, locked: false },
+        { id: 'futures', kind: 'futures', name: '期货账户', createdAt: '2025-01-01T00:00:00.000Z', archived: false, locked: false },
+        { id: 'old-account', kind: 'stock', name: '老仓', createdAt: '2025-01-01T00:00:00.000Z', archived: false, locked: true },
+      ],
+      currentIds: { stock: 'old-account' },
+    }))
+    const before = JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8'))
+    const { ctx, call, dispose, installRecords } = createContext()
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, true)
+      assert.deepEqual(listed.value.accounts.map(item => item.id).sort(), ['default', 'futures', 'old-account'])
+      assert.equal(listed.value.accounts.find(item => item.id === 'old-account').name, '老仓')
+      assert.equal(listed.value.currentIds.stock, 'old-account')
+      assert.equal(listed.value.tickMs, 7000)
+      assert.deepEqual(installRecords, [['paper.accounts', 4]], 'an already-current read idempotently repairs missing registration')
+      // A real mutation rewrites the unchanged v4 format and reports the same version.
+      await call('accounts/select', { kind: 'stock', id: 'old-account' })
+      assert.deepEqual(installRecords, [['paper.accounts', 4], ['paper.accounts', 4]])
+      const after = JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8'))
+      assert.equal(after.version, before.version)
+      assert.equal(after.tickMs, before.tickMs)
+      assert.deepEqual(after.accounts.filter(item => ['old-account', 'default', 'futures'].includes(item.id)).map(item => [item.id, item.name, item.createdAt, item.locked ?? null]), before.accounts.map(item => [item.id, item.name, item.createdAt, item.locked ?? null]))
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+test('installation: the oldest ledger-only paper data is preserved for the base service to adopt', async () => {
+  await withHome('install-ledger-only', async home => {
+    await mkdir(join(home, 'paper-trading', 'default'), { recursive: true })
+    await writeFile(join(home, 'paper-trading', 'default', 'events.jsonl'), '')
+    const { ctx, call, dispose, installRecords } = createContext()
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, true)
+      assert.ok(listed.value.accounts.some(item => item.id === 'default'))
+      assert.deepEqual(installRecords, [['paper.accounts', 4]])
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+test('installation: paper waits for the base service before any automatic read or write', async () => {
+  await withHome('install-waits', async home => {
+    const { ctx, call, dispose, installRecords, deliverInstallation } = createContext({ deferInstallation: true })
+    apply(ctx)
+    try {
+      // Both the matching scheduler and the futures scheduler have had time to
+      // start, but the base has not published its handle yet.
+      await new Promise(resolve => setTimeout(resolve, 120))
+      await assert.rejects(readFile(join(home, 'paper-trading', 'accounts.json')), error => error.code === 'ENOENT')
+      await assert.rejects(readFile(join(home, '.dsh-fft', 'installation.json')), error => error.code === 'ENOENT')
+      assert.deepEqual(installRecords, [])
+
+      deliverInstallation()
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, true)
+      const accounts = JSON.parse(await readFile(join(home, 'paper-trading', 'accounts.json'), 'utf8'))
+      assert.equal(accounts.version, 4)
+      assert.deepEqual(installRecords, [['paper.accounts', 4]])
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+
+test('installation: a newer recorded account schema prevents any read or rewrite', async () => {
+  await withHome('install-newer', async home => {
+    const { ctx, call, dispose } = createContext({ accountVersion: 5 })
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, false)
+      assert.match(listed.error.message, /高于当前支持版本/)
+      await assert.rejects(readFile(join(home, 'paper-trading', 'accounts.json')), error => error.code === 'ENOENT')
+    } finally { await dispose() }
+  })
+})
+
+test('installation: a post-save metadata failure does not report the durable account save as failed', async () => {
+  await withHome('install-report-failure', async home => {
+    const { ctx, call, dispose, installRecords } = createContext({ recordFailure: true })
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, true, 'business data was committed even though registration was deferred')
+      assert.deepEqual(installRecords, [])
+      const accounts = JSON.parse(await readFile(join(home, 'paper-trading', 'accounts.json'), 'utf8'))
+      assert.equal(accounts.version, 4)
+      const again = await call('accounts/list')
+      assert.equal(again.ok, true)
+      assert.deepEqual(installRecords, [], 'still failing while metadata backend is down')
+    } finally { await dispose() }
+  })
+})
+
+test('installation: a read-only session retries deferred registration once the metadata backend recovers', async () => {
+  await withHome('install-report-retry', async home => {
+    let broken = true
+    const records = []
+    const { ctx, call, dispose } = createContext({ shouldFailRecord: () => broken, onRecord: (id, version) => records.push([id, version]) })
+    apply(ctx)
+    try {
+      assert.equal((await call('accounts/list')).ok, true)
+      assert.deepEqual(records, [])
+      broken = false
+      assert.equal((await call('accounts/list')).ok, true)
+      assert.deepEqual(records, [['paper.accounts', 4]], 'next read heals without requiring a write or restart')
+    } finally { await dispose() }
+  })
+})
+
+test('installation: a base service that never arrives fails within the bounded wait instead of hanging', async () => {
+  await withHome('install-timeout', async home => {
+    const { ctx, call, dispose, installRecords } = createContext({ deferInstallation: true })
+    apply(ctx, { installationTimeoutMs: 25 })
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, false)
+      assert.match(listed.error.message, /设置服务不可用/)
+      await assert.rejects(readFile(join(home, 'paper-trading', 'accounts.json')), error => error.code === 'ENOENT')
+      assert.deepEqual(installRecords, [])
+    } finally { await dispose() }
+  })
+})
+
+test('installation: a newer accounts file is refused even when the manifest has no registration for it', async () => {
+  await withHome('install-disk-newer', async home => {
+    const root = join(home, 'paper-trading'); await mkdir(root, { recursive: true })
+    const future = JSON.stringify({ version: 5, futureField: 'keep', accounts: [] })
+    await writeFile(join(root, 'accounts.json'), future)
+    const { ctx, call, dispose, installRecords } = createContext()
+    apply(ctx)
+    try {
+      const listed = await call('accounts/list')
+      assert.equal(listed.ok, false)
+      assert.match(listed.error.message, /高于当前支持版本/)
+      assert.equal(await readFile(join(root, 'accounts.json'), 'utf8'), future, 'newer bytes are never downgraded or rewritten')
+      assert.deepEqual(installRecords, [])
+    } finally { await dispose() }
+  })
 })

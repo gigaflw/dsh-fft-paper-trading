@@ -350,9 +350,17 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
   /** Exchange tables are daily snapshots; one fetch per exchange per trade date. */
   private readonly tableCache = new Map<string, Record<string, unknown>[]>()
 
-  constructor(private readonly service: FtshareDataLike) {}
+  constructor(private readonly service: FtshareDataLike, private readonly lifecycle: { readonly ready?: Promise<unknown> | (() => Promise<unknown>) } = {}) {}
 
   async contracts(refresh = false): Promise<FuturesDataResult<FuturesContractMeta[]>> {
+    // The contracts file is a paper-owned store too: never read or refresh it
+    // before the settings base has established installation identity.
+    try {
+      const gate = this.lifecycle.ready
+      await (typeof gate === 'function' ? gate() : gate)
+    } catch (error) {
+      return { state: 'failed', notice: error instanceof Error ? error.message : String(error), noticeCode: 'ACCESS_NOT_READY' }
+    }
     const tradeDate = todayTradeDate()
     if (!refresh) {
       if (this.cache?.tradeDate === tradeDate) return { state: 'ok', value: this.cache.contracts }

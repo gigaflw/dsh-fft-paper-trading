@@ -21,6 +21,12 @@ test('data problem: auth, plan and quota codes become actionable reasons', () =>
   assert.equal(classifyDataProblem({ state: 'failed', noticeCode: 'UPSTREAM_UNAVAILABLE', notice: '网关 502' }, AT).reason, 'upstream')
 })
 
+test('data problem: the local FtShare Key gate is a dedicated Key-required reason', () => {
+  const problem = classifyDataProblem({ state: 'denied', noticeCode: 'FTSHARE_KEY_REQUIRED', notice: '需要 FtShare Key，请在设置页配置后继续。' }, AT)
+  assert.equal(problem.reason, 'key-required')
+  assert.equal(problem.message, '需要 FtShare Key，请在设置页配置后继续。')
+})
+
 test('data problem: a spent anonymous quota is quota even when upstream calls it denied', () => {
   // The gateway reports a spent anonymous quota as `UPSTREAM_UNAVAILABLE` with no
   // dedicated code, and an older bundle forwards it as a permission verdict. The
@@ -51,10 +57,10 @@ test('data problem: network codes and unknown failures stay readable', () => {
 test('data problem: one shared sentence per actionable reason', async () => {
   const { friendlyDataNotice } = await import('../lib/service/data-source.js')
   const at = AT
-  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: '401' }, '行情暂不可用', at), '行情需要 API Key（「设置」中配置后重试）')
-  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: 'route_not_allowed' }, '行情暂不可用', at), '该行情接口需要配置 API Key 或开通套餐')
-  assert.equal(friendlyDataNotice({ state: 'failed', noticeCode: '429' }, '行情暂不可用', at), '行情额度已用尽：配置 API Key 或等待额度恢复')
-  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: 'UPSTREAM_UNAVAILABLE', notice: '最近 1 天最多访问 500 次' }, '行情暂不可用', at), '行情额度已用尽：配置 API Key 或等待额度恢复')
+  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: '401' }, '行情暂不可用', at), '行情需要 FtShare Key（「设置」中配置后重试）')
+  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: 'route_not_allowed' }, '行情暂不可用', at), '该行情接口需要配置 FtShare Key 或开通套餐')
+  assert.equal(friendlyDataNotice({ state: 'failed', noticeCode: '429' }, '行情暂不可用', at), '行情额度已用尽：配置 FtShare Key 或等待额度恢复')
+  assert.equal(friendlyDataNotice({ state: 'denied', noticeCode: 'UPSTREAM_UNAVAILABLE', notice: '最近 1 天最多访问 500 次' }, '行情暂不可用', at), '行情额度已用尽：配置 FtShare Key 或等待额度恢复')
   assert.equal(friendlyDataNotice({ state: 'failed', noticeCode: 'timeout' }, '行情暂不可用', at), '行情服务暂时不可用，请稍后重试')
   // Unknown causes may pass through a short notice, never adapter internals.
   assert.equal(friendlyDataNotice({ state: 'failed', notice: '行情服务未就绪' }, '行情暂不可用', at), '行情服务未就绪')

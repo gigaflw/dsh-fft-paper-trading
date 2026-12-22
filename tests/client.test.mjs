@@ -394,7 +394,7 @@ test('browser bundle: inline 资金 panel moves cash on both accounts', () => {
 })
 
 test('browser bundle: header badge carries the four data-source states', () => {
-  for (const text of ['数据源正常', '免费档', '无数据源', '数据源无效']) {
+  for (const text of ['数据源正常', '日K参考价', '需要 FtShare Key', '无数据源', '数据源无效']) {
     assert.ok(source.includes("'" + text + "'"), 'missing badge copy: ' + text)
   }
   assert.match(source, /function DataSourceBadge/)
@@ -405,7 +405,7 @@ test('browser bundle: header badge carries the four data-source states', () => {
   assert.match(source, /\.pt-source \{[^}]*align-self:center/)
   // Colour answers "do I have to act": green nothing, orange self-healing or
   // degraded, red a broken credential, grey no source at all.
-  assert.match(source, /configured: 'success', free: 'warn', none: 'neutral', invalid: 'error'/)
+  assert.match(source, /configured: 'success', free: 'warn', 'key-required': 'warn', none: 'neutral', invalid: 'error'/)
   assert.match(source, /'invalid-key': 'error'/)
   assert.match(source, /\.pt-source\[data-tone="success"\] \.pt-source-dot/)
   assert.match(source, /\.pt-source\[data-tone="error"\] \.pt-source-dot/)
@@ -439,7 +439,7 @@ test('browser bundle: the header carries the FTShare brand entry', () => {
   assert.match(source, /function BrandMark\(\)/)
   assert.match(source, /function BrandPill\(\{ state \}\)/)
   // No key (or a rejected one) turns the entry into the way to get one.
-  assert.match(source, /const BRAND_APPLY_STATES = new Set\(\['free', 'invalid'\]\)/)
+  assert.match(source, /const BRAND_APPLY_STATES = new Set\(\['free', 'key-required', 'invalid'\]\)/)
   assert.match(source, /const idle = BRAND_APPLY_STATES\.has\(state\) \? BRAND_APPLY_COPY : BRAND_IDLE_COPY/)
   // The accessible name stays the visible copy even while the hover label flips.
   assert.match(source, /'aria-label': idle/)
@@ -474,7 +474,7 @@ test('browser bundle: banners carry configuration only, failures live on the bad
   // and move the page. Slice the function body and prove the field is absent.
   const banner = sliceBetween('function bannerModel', 'const DATA_SOURCE_TONE')
   assert.ok(!banner.includes('problem'), 'bannerModel must not read status.problem')
-  for (const copy of ['行情数据服务未安装', '免费档：报价取日K收盘', 'FtShare 数据源无法使用']) {
+  for (const copy of ['行情数据服务未安装', '报价取日K收盘', '需要 FtShare Key', 'FtShare 数据源无法使用']) {
     assert.ok(banner.includes(copy), 'missing banner copy: ' + copy)
   }
   // Failure copy moved to the card, which never enters the document flow.
@@ -491,7 +491,7 @@ test('browser bundle: banners carry configuration only, failures live on the bad
   assert.ok(!source.includes('获取 API Key'), 'no external-link action in the banner')
   // Copied from the settings nav tree (金融终端) and its 访问凭据 card.
   assert.match(source, /实时行情需 FtShare Key，申请后 → \$\{KEY_SETTINGS\} 填入。/)
-  assert.match(source, /在 \$\{KEY_SETTINGS\} 检查 API Key/)
+  assert.match(source, /在 \$\{KEY_SETTINGS\} 检查 FtShare Key/)
   // The anonymous allowance rolls over 24 hours, so the copy must not say 今日.
   assert.ok(!source.includes('今日免费行情额度'), 'quota copy must not claim a calendar day')
   assert.ok(source.includes("'FtShare 实时'"), 'realtime quotes say 实时 next to 免费版')

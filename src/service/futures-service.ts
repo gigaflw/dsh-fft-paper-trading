@@ -595,6 +595,12 @@ export class FuturesService {
       this.contractsCache = { tradeDate, map, state: 'ok' }
       return this.contractsCache
     }
+    if (result.noticeCode === 'ACCESS_NOT_READY') {
+      // Local base not ready: do not enter the 60s upstream failure cooldown.
+      const cause = friendlyDataNotice(result, '设置服务暂不可用', this.ts())
+      if (cached !== undefined && cached.tradeDate === tradeDate) return { ...cached, state: 'stale', notice: `合约索引暂不可用：${cause}` }
+      return { tradeDate, map: new Map(), state: 'stale', notice: `合约索引暂不可用：${cause}` }
+    }
     const cause = friendlyDataNotice(result, '上游暂不可用', this.ts())
     this.contractsFailedAt = nowMs
     this.contractsFailureNotice = cause

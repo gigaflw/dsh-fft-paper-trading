@@ -90,6 +90,8 @@ export interface ApplyOptions {
   now?: () => Date
   marketData?: MarketDataPort
   futuresMarketData?: FuturesMarketDataPort
+  /** Maximum wait for the settings base to publish its installation handle. */
+  installationTimeoutMs?: number
 }
 
 /**
@@ -99,6 +101,66 @@ export interface ApplyOptions {
 export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const logger = ctx.logger('ft-paper-trading')
   const home = resolveDshHome()
+  // The settings base is the sole owner of installation identity. Delay every
+  // local store open until it publishes the host service; this plugin never
+  // creates or edits the installation manifest itself.
+  type InstallationHandle = { recordStore(id: string, version: number): void; storeVersion?(id: string): number | undefined }
+  let installationHandle: InstallationHandle | undefined
+  let currentResolve: ((handle: InstallationHandle) => void) | undefined
+  let currentReject: ((error: Error) => void) | undefined
+  let stateTimer: ReturnType<typeof setTimeout> | undefined
+  let readinessPromise!: Promise<InstallationHandle>
+  const timeoutMs = options.installationTimeoutMs ?? 10_000
+  const unavailable = (): PaperError => new PaperError('INTERNAL', 'FtShare 设置服务不可用，请启用设置插件后重试')
+  /** Arm a fresh wait for the current call; expired waits never poison later calls. */
+  const armReadiness = (): void => {
+    if (stateTimer !== undefined) clearTimeout(stateTimer)
+    readinessPromise = new Promise<InstallationHandle>((resolve, reject) => { currentResolve = resolve; currentReject = reject })
+    void readinessPromise.catch(() => undefined)
+    stateTimer = setTimeout(() => {
+      const reject = currentReject
+      currentResolve = undefined; currentReject = undefined; stateTimer = undefined
+      reject?.(unavailable())
+    }, timeoutMs)
+    stateTimer.unref?.()
+  }
+  armReadiness()
+  // Every persistence entry asks this function again, so a late base mount or a
+  // replacement after hot unload can recover instead of inheriting old failure.
+  const installationReady = (): Promise<InstallationHandle> => readinessPromise
+  // Start observing before any scheduler tick or request can reach a store.
+  ctx.inject(['ftshareSettings'], scope => {
+    const handle = scope.get('ftshareSettings') as { installation?: InstallationHandle } | undefined
+    const attached = handle?.installation
+    if (attached === undefined) {
+      const reject = currentReject
+      if (stateTimer !== undefined) clearTimeout(stateTimer)
+      stateTimer = undefined; currentResolve = undefined; currentReject = undefined
+      reject?.(new PaperError('INTERNAL', 'FtShare 设置服务缺少安装状态，请更新设置插件'))
+      return
+    }
+    installationHandle = attached
+    if (currentResolve === undefined) armReadiness()
+    if (stateTimer !== undefined) clearTimeout(stateTimer)
+    stateTimer = undefined
+    const resolve = currentResolve
+    currentResolve = undefined; currentReject = undefined
+    resolve?.(attached)
+    scope.effect(() => () => {
+      // Never keep writing manifest state through a service whose owner unloaded.
+      if (installationHandle === attached) {
+        installationHandle = undefined
+        armReadiness()
+      }
+    }, 'ft-paper-trading: installation service')
+  })
+  const installation = {
+    storeVersion(id: string): number | undefined { return installationHandle?.storeVersion?.(id) },
+    recordStore(id: string, version: number): void {
+      if (installationHandle === undefined) throw new PaperError('INTERNAL', 'FtShare 设置服务尚未就绪或已卸载')
+      installationHandle.recordStore(id, version)
+    },
+  }
   const defaultsRoot = paperRoot(home)
   const settingsDefaults = {
     read: () => readSettingsDefaults(defaultsRoot),
@@ -121,6 +183,8 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const registry = new AccountRegistry({
     home,
     logger,
+    installation,
+    installationReady,
     ...(options.now === undefined ? {} : { now: options.now }),
   })
   // Notes live beside each ledger, not in the registry: a long note must not
@@ -189,7 +253,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
       ...(meta.cashAnnualRate === undefined ? {} : { cashAnnualRate: meta.cashAnnualRate }),
     }
     const service = new PaperService({
-      repo: new AccountRepo({ home, accountId: meta.id, logger }),
+      repo: new AccountRepo({ home, accountId: meta.id, logger, ready: installationReady }),
       data: cached,
       calendar: calendarPort,
       shortlist,
@@ -211,7 +275,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   // port stays on the degraded stand-in until the FTShare futures adapter is
   // wired in; the ledger and the tools must work without it.
   let futuresMarket: FuturesMarketDataPort = options.futuresMarketData ?? new UnavailableFuturesMarketData()
-  const futuresRepo = new FuturesRepo({ home, logger })
+  const futuresRepo = new FuturesRepo({ home, logger, ready: installationReady })
   const futuresService = new FuturesService({
     repo: futuresRepo,
     data: {
@@ -320,7 +384,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     const service = scope.get('ftshareData') as unknown as FtshareDataLike
     const adapter = new FtshareMarketData(service)
     const calendarAdapter = new FtshareTradingCalendar(service)
-    const futuresAdapter = new FtshareFuturesMarketData(service)
+    const futuresAdapter = new FtshareFuturesMarketData(service, { ready: installationReady })
     market = adapter
     calendar = calendarAdapter
     futuresMarket = futuresAdapter

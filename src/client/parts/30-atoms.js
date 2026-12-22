@@ -21,7 +21,7 @@
     const BRAND_APPLY_COPY = '获取 FtShare Key'
     const BRAND_HOVER_COPY = '有智能的金融数据'
     /** States where the entry is the place to get a key, so the label says so. */
-    const BRAND_APPLY_STATES = new Set(['free', 'invalid'])
+    const BRAND_APPLY_STATES = new Set(['free', 'key-required', 'invalid'])
 
     /** FTShare mark; the mask keeps the glyphs inside the rounded tile. */
     function BrandMark() {

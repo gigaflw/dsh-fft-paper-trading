@@ -178,9 +178,11 @@ export class AccountRepo extends LedgerRepoBase<AccountState, LedgerEvent> imple
   override async restore(name: string): Promise<AccountState> {
     const file = snapshotPath(this.backups(), name)
     return this.enqueue(async () => {
+      // Host readiness is not a damaged ledger: propagate it before any write.
+      await this.waitReady()
       // Settle an in-flight load first: it may still repair/block the old file,
       // and its result must not overwrite the restored state afterwards.
-      await this.ensureLoaded().catch(() => undefined)
+      await this.ensureLoaded().catch(error => { if (typeof error === 'object' && error !== null && error.code === 'INTERNAL') throw error })
       const { events, skipped } = await readEventsFile<LedgerEvent>(file)
       if (events.length === 0 && skipped === 0) throw new Error(`快照 ${name} 是空的`)
       if (skipped > 0) throw new Error(`快照 ${name} 含 ${skipped} 行无法解析，拒绝恢复`)

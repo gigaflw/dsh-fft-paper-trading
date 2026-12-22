@@ -148,7 +148,9 @@ function createContext() {
       return dispose
     },
     inject(dependencies, callback) {
-      if (dependencies.includes('connection')) {
+      if (dependencies.includes('ftshareSettings')) {
+        callback({ get: () => ({ installation: { apiVersion: 1, recordStore() {} } }), effect: fn => { fn(); return () => {} } })
+      } else if (dependencies.includes('connection')) {
         callback({
           get: () => ({ fetch: { register: route => { routes.push(route); return async () => {} } } }),
           effect: fn => { fn(); return () => {} },

@@ -26,6 +26,19 @@ test('data source: no key is the free tier', async () => {
   assert.deepEqual(status, { state: 'free' })
 })
 
+test('data source: a new host that ended temporary access reports key-required', async () => {
+  const status = await probeDataSource({
+    dataService: true,
+    settings: settingsWith({ configured: false, access: { freeRunAvailable: false, paidConfirmed: false } }),
+  })
+  assert.deepEqual(status, { state: 'key-required' })
+  const active = await probeDataSource({
+    dataService: true,
+    settings: settingsWith({ configured: false, access: { freeRunAvailable: true, paidConfirmed: false } }),
+  })
+  assert.deepEqual(active, { state: 'free' })
+})
+
 test('data source: a configured key stays configured unless the key itself failed', async () => {
   const ok = await probeDataSource({
     dataService: true,

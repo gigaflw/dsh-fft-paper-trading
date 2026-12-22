@@ -44,7 +44,10 @@ function createContext(options = {}) {
       return dispose
     },
     inject(dependencies, callback) {
-      if (dependencies.includes('connection')) {
+      if (dependencies.includes('ftshareSettings')) {
+        const scope = { get: () => ({ installation: { apiVersion: 1, recordStore() {} } }), effect: fn => { fn(); return () => {} } }
+        callback(scope)
+      } else if (dependencies.includes('connection')) {
         callback({
           get: () => ({ fetch: { register: route => { routes.push(route); return async () => {} } } }),
           effect: fn => { fn(); return () => {} },
@@ -54,7 +57,7 @@ function createContext(options = {}) {
       } else if (dependencies.includes('ftshareData') && ftshareData !== undefined) {
         callback({ get: () => ftshareData, effect: fn => { fn(); return () => {} } })
       }
-      // `ftshareSettings` stays absent on purpose in both worlds.
+      // The market-data service stays optional; the base settings service is required.
       return undefined
     },
   }

@@ -284,7 +284,7 @@ try {
   })()`)
 
   const badgeFree = await badgeSnapshot()
-  assert('config state still gets a banner', typeof badgeFree.banner === 'string' && badgeFree.banner.includes('免费档'), JSON.stringify(badgeFree.banner))
+  assert('config state still gets a banner', typeof badgeFree.banner === 'string' && badgeFree.banner.includes('报价取日K收盘'), JSON.stringify(badgeFree.banner))
   assert('free tier shows the warning tone', badgeFree.tone === 'warn', badgeFree.tone)
   assert('free tier has no data problem attached', badgeFree.problem === '', badgeFree.problem)
 
@@ -330,7 +330,7 @@ try {
   await clickHeaderButton('刷新')
   await new Promise(done => setTimeout(done, 500))
   const badgeRestored = await badgeSnapshot()
-  assert('recovering clears the badge problem', badgeRestored.problem === '' && badgeRestored.text === '免费档', JSON.stringify(badgeRestored))
+  assert('recovering clears the badge problem', badgeRestored.problem === '' && badgeRestored.text === '日K参考价', JSON.stringify(badgeRestored))
   assert('the dismissed banner stays dismissed', badgeRestored.banner === null)
   assert('the recovered page is still not shifted', badgeRestored.offsetTop === baselineTop, badgeRestored.offsetTop + ' vs ' + baselineTop)
 

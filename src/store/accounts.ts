@@ -49,6 +49,10 @@ interface AccountsFile {
 
 export interface AccountRegistryOptions {
   home: string
+  /** Reporting/query callbacks from the base-owned installation service. */
+  installation?: { recordStore(id: string, version: number): void; storeVersion?(id: string): number | undefined }
+  /** Resolves once the settings base has created its installation service. */
+  installationReady?: Promise<unknown> | (() => Promise<unknown>)
   now?: () => Date
   logger?: { warn(message: string): void }
   /** Limits used only by tests. */
@@ -64,6 +68,7 @@ function publicMeta(meta: AccountMeta): AccountMeta {
 export class AccountRegistry {
   private state: AccountsFile | undefined
   private loading: Promise<AccountsFile> | undefined
+  private registrationPending = false
   private queue: Promise<unknown> = Promise.resolve()
   private readonly now: () => Date
   private readonly file: string
@@ -82,7 +87,14 @@ export class AccountRegistry {
 
   /** Load (once) and return the live view. */
   private async ready(): Promise<AccountsFile> {
-    if (this.state !== undefined) return this.state
+    if (this.state !== undefined) {
+      // A hot-unloaded base leaves the reader waiting/rejecting again; a new
+      // base also gets the chance to record an earlier deferred registration.
+      const gate = this.options.installationReady
+      await (typeof gate === 'function' ? gate() : gate)
+      if (this.registrationPending) this.register()
+      return this.state
+    }
     if (this.loading === undefined) {
       this.loading = this.load().catch(error => {
         // A transient read failure must not poison the instance for the rest
@@ -95,6 +107,13 @@ export class AccountRegistry {
   }
 
   private async load(): Promise<AccountsFile> {
+    // Never read, create or rewrite accounts before the base owns identity.
+    const gate = this.options.installationReady
+    await (typeof gate === 'function' ? gate() : gate)
+    const recorded = this.options.installation?.storeVersion?.('paper.accounts')
+    if (recorded !== undefined && recorded > REGISTRY_VERSION) {
+      throw new PaperError('INTERNAL', `账户数据版本 ${recorded} 高于当前支持版本 ${REGISTRY_VERSION}，请升级模拟交易插件`)
+    }
     let parsed: unknown
     let readable = true
     try {
@@ -106,11 +125,18 @@ export class AccountRegistry {
       parsed = undefined
       readable = code === 'ENOENT'
     }
+    // A restored/newer business file is authoritative even when the manifest
+    // missed its registration: refuse before normalising would rewrite it to v4.
+    const diskVersion = (parsed as { version?: unknown } | undefined)?.version
+    if (typeof diskVersion === 'number' && Number.isInteger(diskVersion) && diskVersion > REGISTRY_VERSION) {
+      throw new PaperError('INTERNAL', `账户数据版本 ${diskVersion} 高于当前支持版本 ${REGISTRY_VERSION}，请升级模拟交易插件`)
+    }
     const state = this.normalise(parsed)
     const discovered = await this.discover(state)
     if (discovered) state.updatedAt = this.now().toISOString()
     const changed = !readable || discovered || (parsed as AccountsFile | undefined)?.version !== REGISTRY_VERSION
     if (changed) await this.save(state)
+    else this.register()
     this.state = state
     return state
   }
@@ -185,8 +211,23 @@ export class AccountRegistry {
     return changed
   }
 
+  private register(): void {
+    try {
+      this.options.installation?.recordStore('paper.accounts', REGISTRY_VERSION)
+      this.registrationPending = false
+    } catch (error) {
+      this.registrationPending = true
+      // Registration happens after a committed save and is retried on later
+      // reads or writes; it must not report the durable business save as lost.
+      this.options.logger?.warn(`paper-trading: account store registration deferred: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   private async save(state: AccountsFile): Promise<void> {
     await writeFileAtomic(this.file, `${JSON.stringify({ ...state, version: REGISTRY_VERSION }, null, 2)}\n`)
+    // Data is durable first; the manifest records that this store now exists at
+    // this schema. The settings base already fixed origin before this save ran.
+    this.register()
   }
 
   /** Serialise mutations the same way the ledger serialises appends. */

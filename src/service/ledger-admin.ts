@@ -116,6 +116,8 @@ export class LedgerAdmin<S, V> {
     try {
       return this.deps.viewOf(await this.deps.repo.restore(name))
     } catch (error) {
+      // Missing/incompatible host services are not snapshot corruption.
+      if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'INTERNAL') throw error
       throw this.deps.makeError('LEDGER_RESTORE_FAILED', error instanceof Error ? error.message : String(error))
     }
   }

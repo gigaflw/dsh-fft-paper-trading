@@ -23,6 +23,8 @@ export interface FuturesRepoOptions {
   home: string
   accountId?: string
   logger?: { warn(message: string): void }
+  /** Host readiness gate before the first futures ledger read or write. */
+  ready?: Promise<unknown> | (() => Promise<unknown>)
 }
 
 export interface FuturesTransaction<T> {
@@ -97,6 +99,7 @@ export class FuturesRepo extends LedgerRepoBase<FuturesAccountState, FuturesLedg
       home: options.home,
       accountId: options.accountId ?? FUTURES_ACCOUNT_ID,
       ...(options.logger === undefined ? {} : { logger: options.logger }),
+      ...(options.ready === undefined ? {} : { ready: options.ready }),
     }
     super(FUTURES_PLANE, ledgerOptions)
   }
