@@ -4,6 +4,21 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.13.2] - 2026-12-22
+
+接入底座安装身份与 FtShare Key 访问门禁：账本、备份恢复与行情缓存等待安装就绪，旧账户数据保持兼容；访问窗口到期后，模拟盘在行情不可用时明确提示配置 FtShare Key。对外介绍继续强调免费模拟练习。
+
+### Changed
+
+- 模拟交易到期后会提示配置 FtShare Key
+- 模拟盘对外介绍继续强调免费模拟练习
+- 依赖下界抬到 `@dsh-ft/dsh-fft-settings >=0.8.5`、`@dsh-ft/dsh-fft-ftshare >=0.4.11`。
+
+### Fixed
+
+- 老版本模拟账户升级后保持原有账户与设置
+- 安装底座未就绪、迟到或重挂时不会抢先写入本地数据。
+
 ## [0.13.1] - 2026-12-20
 
 模拟盘改用上游更名后的 `superkline`，修复 DSH 0.3 环境下 K 线无法加载的问题。
@@ -505,3 +520,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.12.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.0...v0.12.1
 [0.13.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.3...v0.13.0
 [0.13.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.0...v0.13.1
+[0.13.2]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.1...v0.13.2
