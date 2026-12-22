@@ -9,6 +9,7 @@ import type {
   CashFlowEntry,
   DayReport,
   ErrorCode,
+  ExDividendHint,
   FillView,
   LedgerExport,
   LedgerSnapshotsView,
@@ -26,14 +27,14 @@ import type {
   DataProblem,
 } from '../contract.js'
 import { DEFAULT_ACCOUNT_ID, DEFAULT_SETTINGS } from '../contract.js'
-import { accrueInterest, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
+import { accrueInterest, bookLateDividends, cancelOrder, closeDay, depositCash, equityCents, openAccount, openDay, payDividends, preOpenDay, releaseQueued, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash, type DividendInput, type EngineResult } from '../core/engine.js'
 import { addDays, daysBetween, todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import { canMatch, canSubmit, isoAtShanghai, sessionPhaseAt, shanghaiClock } from '../core/session.js'
 import { normalizeSettings } from '../core/settings.js'
 import { allocateBasket, parseBasketCsv } from '../core/basket.js'
 import { requireTradable, tryParseSymbol, type ListedSymbol } from '../core/symbol.js'
 import { profileOf } from '../core/instrument.js'
-import { accrualPerShare, distributionPerShare } from '../core/income.js'
+import { accrualPerShare, distributionPerShare, dividendCents } from '../core/income.js'
 import { computeFees } from '../core/fees.js'
 import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
@@ -78,6 +79,12 @@ function reasonText(reason: string | undefined, limit = 120): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`
 }
 
+/** Whether this ETF payout was already booked for the trade date. */
+function hasFundDividend(state: AccountState, date: string, symbol: string): boolean {
+  return state.income.some(record =>
+    record.kind === 'dividend' && record.source === 'etf-adj-factor' && record.date === date && record.symbol === symbol)
+}
+
 interface PlaceOutcome {
   orderId?: string
   duplicateId?: string
@@ -105,6 +112,17 @@ export class PaperService {
   private readonly otherFundSymbols = new Set<string>()
   /** Failed metadata asks wait before another upstream try. */
   private fundKindRetryAt = 0
+  /** Trade date the ex-dividend hints below belong to. */
+  private exDividendDate = ''
+  /** Fund symbol → what the row needs to explain today's ex-dividend drop. */
+  private readonly exDividendHints = new Map<string, ExDividendHint>()
+  /** `symbol` → when the next display-only probe may ask upstream again. */
+  private readonly exDividendProbes = new Map<string, { nextTryAt: number; attempts: number }>()
+  /** Payouts this date resolved, kept even if the close could not book them yet. */
+  private readonly exDividendPayables = new Map<string, { symbol: string; qty: number; perShare: number; amountCents: number }>()
+  /** Latest already-rolled close whose payouts were checked for a late booking. */
+  private reconciledClosedDate = ''
+  private closedReconcileRetryAt = 0
 
   private admin: LedgerAdmin<AccountState, AccountView> | undefined
 
@@ -140,7 +158,8 @@ export class PaperService {
   /** Attach the on-disk location so a locked account is repairable from a reply. */
   private viewOf(state: AccountState): AccountView {
     const named = this.options.directory?.applyTo(state) ?? state
-    const view = toAccountView(named, this.moneyMarketSymbols)
+    const exDividends = this.exDividendDate === state.tradeDate ? this.exDividendHints : undefined
+    const view = toAccountView(named, this.moneyMarketSymbols, exDividends)
     const path = this.options.repo.ledgerPath
     return path === undefined ? view : { ...view, ledgerPath: path }
   }
@@ -168,7 +187,9 @@ export class PaperService {
   async account(): Promise<AccountView> {
     const state = await this.sync()
     await this.classifyHeldFunds(state)
-    return this.viewOf(state)
+    let settled = await this.refreshExDividendHints(state)
+    settled = await this.reconcileClosedFundPayouts(settled)
+    return this.viewOf(settled)
   }
 
   /** Open the account on first use, through the store transaction. */
@@ -223,6 +244,184 @@ export class PaperService {
     }
     for (const symbol of pending) {
       if (!result.moneyMarket.includes(symbol)) this.otherFundSymbols.add(symbol)
+    }
+  }
+
+  /**
+   * Explain a fund's ex-dividend price drop beside its floating P&L.
+   *
+   * The price falls by the payout on the ex-date, while the cash arrives at
+   * the close, so the row is red in between. The adjustment factor is only
+   * published during or after that day: one probe per entitled fund is made
+   * while trading, then a bounded backoff retries after the close. A probe
+   * never invents a payout; a missing or failed answer just leaves the hint
+   * off. If a signal appears only after today's snapshot was written, the
+   * same call books the now-confirmed payout as a late distribution so the
+   * hint and the cash it describes cannot disagree.
+   */
+  private async refreshExDividendHints(state: AccountState): Promise<AccountState> {
+    const lookup = this.options.data.exDividendHints
+    if (lookup === undefined) return state
+    const date = state.tradeDate
+    if (this.exDividendDate !== date) {
+      this.exDividendDate = date
+      this.exDividendHints.clear()
+      this.exDividendProbes.clear()
+      this.exDividendPayables.clear()
+    }
+    const nowMs = this.now().getTime()
+    // The latest snapshot strictly before today is the record-date close:
+    // both the entitled shares and the previous close come from it. After
+    // today's close has been recorded, that is the second-to-last snapshot.
+    const previous = [...state.dayEquity].reverse().find(point => point.date < date)
+    if (previous === undefined) return state
+    const held = new Set(Object.values(state.positions).filter(position => position.qty > 0).map(position => position.symbol))
+    const entitled = new Map<string, number>()
+    for (const item of previous.positions ?? []) {
+      if (item.qty <= 0) continue
+      const parsed = tryParseSymbol(item.symbol)
+      if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
+      // Money-market yield has its own hint and never steps the factor.
+      if (this.moneyMarketSymbols.has(item.symbol)) continue
+      entitled.set(item.symbol, item.qty)
+    }
+    const pending: string[] = []
+    for (const symbol of entitled.keys()) {
+      if (this.exDividendPayables.has(symbol)) continue
+      const probe = this.exDividendProbes.get(symbol)
+      if (probe !== undefined && nowMs < probe.nextTryAt) continue
+      pending.push(symbol)
+    }
+    if (pending.length > 0) {
+      let signals: Record<string, Parameters<typeof distributionPerShare>[0]> = {}
+      try {
+        const result = await lookup.call(this.options.data, pending, date)
+        signals = result.signals
+      } catch (error) {
+        this.options.logger?.warn(`paper-trading: ex-dividend hint failed for ${date}: ${String(error)}`)
+      }
+      const closeAt = Date.parse(isoAtShanghai(date, 15 * 60))
+      const lastProbeAt = Date.parse(isoAtShanghai(date, 21 * 60))
+      for (const symbol of pending) {
+        const qty = entitled.get(symbol) ?? 0
+        const signal = signals[symbol]
+        const perShare = signal === undefined ? 0 : distributionPerShare(signal, previous.closePrices?.[symbol] ?? 0)
+        const amountCents = dividendCents(qty, perShare)
+        if (perShare > 0 && amountCents > 0) {
+          if (held.has(symbol)) this.exDividendHints.set(symbol, { date, perShare, qty, amountCents })
+          this.exDividendProbes.delete(symbol)
+          // A fund entitled at the record-date close still gets paid even if
+          // the shares were sold today, so booking follows the entitlement,
+          // not whether a row is still on screen.
+          this.exDividendPayables.set(symbol, { symbol, qty, perShare, amountCents })
+          continue
+        }
+        // Still unpublished (or the lookup failed). Retry right after the
+        // close, then back off from one minute to fifteen until the evening.
+        const known = this.exDividendProbes.get(symbol)
+        let nextTryAt = Number.POSITIVE_INFINITY
+        let attempts = known?.attempts ?? 0
+        if (nowMs < closeAt) {
+          nextTryAt = closeAt + 30_000
+        } else if (todayTradeDate(new Date(nowMs)) === date && nowMs < lastProbeAt) {
+          attempts += 1
+          nextTryAt = nowMs + Math.min(15 * 60_000, 60_000 * 2 ** (attempts - 1))
+        }
+        this.exDividendProbes.set(symbol, { nextTryAt, attempts })
+      }
+    }
+    // A payout resolved before the close is normally booked by buildClose.
+    // If that close could not see it, or it arrived later, book it here. This
+    // runs even when the hint was cached earlier in the day, so a missed close
+    // never leaves a positive hint next to cash that never received the payout.
+    const late: DividendInput[] = [...this.exDividendPayables.values()].map(item => ({
+      symbol: item.symbol,
+      qty: item.qty,
+      perShare: item.perShare,
+      source: 'etf-adj-factor' as const,
+    }))
+    if (late.length === 0) return state
+    return await this.settleLateDividends(state, date, late)
+  }
+
+  /**
+   * Catch a payout missed by the last close when the panel first opens on the
+   * next trade date. The service may have been restarted since that close, so
+   * there is no in-memory signal to reuse; the already-published factor for
+   * that closed date is read once per fund still owed. A clean close (or one
+   * already repaired above) has a matching income record and costs no call.
+   */
+  private async reconcileClosedFundPayouts(state: AccountState): Promise<AccountState> {
+    const lookup = this.options.data.exDividendHints
+    if (lookup === undefined) return state
+    const closed = state.dayEquity.at(-1)
+    if (closed === undefined || closed.date >= state.tradeDate) return state
+    if (this.reconciledClosedDate === closed.date) return state
+    const nowMs = this.now().getTime()
+    if (nowMs < this.closedReconcileRetryAt) return state
+    const previous = [...state.dayEquity].reverse().find(point => point.date < closed.date)
+    if (previous === undefined) {
+      this.reconciledClosedDate = closed.date
+      return state
+    }
+    const entitled = new Map<string, number>()
+    for (const item of previous.positions ?? []) {
+      if (item.qty <= 0 || hasFundDividend(state, closed.date, item.symbol)) continue
+      const parsed = tryParseSymbol(item.symbol)
+      if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
+      if (this.moneyMarketSymbols.has(item.symbol)) continue
+      entitled.set(item.symbol, item.qty)
+    }
+    if (entitled.size === 0) {
+      this.reconciledClosedDate = closed.date
+      return state
+    }
+    let result
+    try {
+      result = await lookup.call(this.options.data, [...entitled.keys()], closed.date)
+    } catch (error) {
+      this.closedReconcileRetryAt = nowMs + 60_000
+      this.options.logger?.warn(`paper-trading: closed-date distribution check failed for ${closed.date}: ${String(error)}`)
+      return state
+    }
+    const late: DividendInput[] = []
+    for (const [symbol, qty] of entitled) {
+      const signal = result.signals[symbol]
+      if (signal === undefined) continue
+      const perShare = distributionPerShare(signal, previous.closePrices?.[symbol] ?? 0)
+      if (perShare > 0 && dividendCents(qty, perShare) > 0) {
+        late.push({ symbol, qty, perShare, source: 'etf-adj-factor' })
+      }
+    }
+    if (result.state === 'ok') this.reconciledClosedDate = closed.date
+    else this.closedReconcileRetryAt = nowMs + 60_000
+    if (late.length === 0) return state
+    return await this.settleLateDividends(state, closed.date, late)
+  }
+
+  /**
+   * Append payouts the close could not see yet, exactly once per symbol and
+   * trade date. The write re-reads the ledger inside the store transaction:
+   * two concurrent polls may both observe the factor, but only the first adds
+   * the cash.dividend and corrected snapshot.
+   */
+  private async settleLateDividends(state: AccountState, date: string, dividends: DividendInput[]): Promise<AccountState> {
+    if (!state.dayEquity.some(point => point.date === date)) return state
+    const missing = dividends.filter(item => !hasFundDividend(state, date, item.symbol))
+    if (missing.length === 0) return state
+    const ts = this.ts()
+    try {
+      const outcome = await this.options.repo.transact(current => {
+        if (current.blocked || !current.dayEquity.some(point => point.date === date)) return { events: [], value: undefined }
+        const due = missing.filter(item => !hasFundDividend(current, date, item.symbol))
+        if (due.length === 0) return { events: [], value: undefined }
+        const result = bookLateDividends(current, date, due, ts)
+        return { events: result.events, value: undefined }
+      })
+      return outcome.state
+    } catch (error) {
+      this.options.logger?.warn(`paper-trading: late distributions for ${date} could not be booked: ${String(error)}`)
+      return state
     }
   }
 

@@ -406,6 +406,16 @@
     const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提，次日收盘后计入现金，不冲减持仓成本。该行浮盈亏仍只算价差，所以可能长期为负；实际收益看现金和复盘里的“分红/利息”。'
 
     /**
+     * Explain a distribution day's price step from the row's own numbers.
+     * The shares are the record-date holding: buying on the ex-date earns
+     * nothing, so today's quantity would overstate the payout.
+     */
+    function exDividendTip(hint) {
+      return `${hint.date.slice(5)} 除息：每份约派 ${price(hint.perShare, 4)} 元，除息前持有的 ${count(hint.qty)} 份应收现金红利约 ${cents(hint.amountCents)} 元。`
+        + '除息日价格按分红下调，不是亏损；红利计入现金，持仓浮盈亏仍只算价差。'
+    }
+
+    /**
      * A small hover/focus hint beside a column or a money-market fund name.
      *
      * The card is fixed to the viewport, not absolutely positioned inside the

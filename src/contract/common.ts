@@ -182,8 +182,22 @@ export interface PositionView {
   unrealizedPnlPct?: number
   /** Classified as a money-market fund; its yield accrues to cash, not cost. */
   moneyMarket?: boolean
+  /** The fund went ex-dividend on this trade date; the price drop is the payout. */
+  exDividend?: ExDividendHint
   unit: ShareUnit
   priceDecimals: PriceDecimals
+}
+
+/** Display-only facts for a fund that is trading ex-dividend today. */
+export interface ExDividendHint {
+  /** Trade date on which the fund trades without the distribution. */
+  date: string
+  /** Cash per share estimated from the adjustment factor, in yuan. */
+  perShare: number
+  /** Shares held at the previous close, which are the entitled ones. */
+  qty: number
+  /** Cash the position is owed, in cents. */
+  amountCents: number
 }
 
 export interface AccountView {

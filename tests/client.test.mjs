@@ -601,8 +601,15 @@ test('browser bundle: floating P&L and money-market rows explain their calculati
   assert.match(source, /className: 'pt-help-pop', role: 'tooltip'/)
   // The fund-specific hint trails that row's floating P&L value in the same
   // right-hand slot as the header hint, not beside the instrument name.
-  assert.match(source, /h\('td', \{ className: tone\(position\.unrealizedPnlCents \?\? 0\) \},\s*h\('span', \{ className: 'pt-pnl' \},\s*h\('span', \{ className: 'pt-pnl-value' \}, cents\(position\.unrealizedPnlCents\)\),\s*position\.moneyMarket === true\s*\? h\(HelpMark/)
+  assert.match(source, /h\('td', \{ className: tone\(position\.unrealizedPnlCents \?\? 0\) \},\s*h\('span', \{ className: 'pt-pnl' \},\s*h\('span', \{ className: 'pt-pnl-value' \}, cents\(position\.unrealizedPnlCents\)\),\s*position\.exDividend !== undefined && position\.exDividend !== null\s*\? h\(HelpMark, \{ label: '分红除息说明', tip: exDividendTip\(position\.exDividend\) \}\)\s*: position\.moneyMarket === true\s*\? h\(HelpMark/)
   assert.equal((source.match(/position\.moneyMarket === true\s*\? h\(HelpMark/g) ?? []).length, 2)
+  assert.equal((source.match(/label: '分红除息说明'/g) ?? []).length, 2, 'both holdings tables explain ex-dividend rows')
+  assert.match(source, /function exDividendTip\(hint\)/)
+  assert.ok(source.includes('除息日价格按分红下调，不是亏损'))
+  assert.ok(source.includes('红利计入现金，持仓浮盈亏仍只算价差'))
+  assert.match(source, /price\(hint\.perShare, 4\)/)
+  assert.match(source, /count\(hint\.qty\)/)
+  assert.match(source, /cents\(hint\.amountCents\)/)
   assert.equal((source.match(/h\('td', null, position\.name \?\? '—'\),/g) ?? []).length, 2, 'names must not carry the fund hint')
   assert.match(source, /\.pt-pnl-value \{ display:inline-block; width:82px; text-align:right; font-variant-numeric:tabular-nums; \}/)
   assert.equal((source.match(/className: 'pt-pnl-value'/g) ?? []).length, 4, 'both P&L headers and both data columns use the fixed slot')

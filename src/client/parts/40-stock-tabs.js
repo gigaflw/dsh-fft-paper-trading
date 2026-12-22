@@ -230,9 +230,11 @@
                   h('td', { className: tone(position.unrealizedPnlCents ?? 0) },
                     h('span', { className: 'pt-pnl' },
                       h('span', { className: 'pt-pnl-value' }, cents(position.unrealizedPnlCents)),
-                      position.moneyMarket === true
-                        ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
-                        : null)),
+                      position.exDividend !== undefined && position.exDividend !== null
+                        ? h(HelpMark, { label: '分红除息说明', tip: exDividendTip(position.exDividend) })
+                        : position.moneyMarket === true
+                          ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
+                          : null)),
                   h('td', null, h('button', {
                     className: 'pt-btn',
                     onClick: event => { event.stopPropagation(); onSell(position) },
@@ -404,9 +406,11 @@
           h('td', { className: tone(position.unrealizedPnlCents ?? 0) },
             h('span', { className: 'pt-pnl' },
               h('span', { className: 'pt-pnl-value' }, cents(position.unrealizedPnlCents)),
-              position.moneyMarket === true
-                ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
-                : null)),
+              position.exDividend !== undefined && position.exDividend !== null
+                ? h(HelpMark, { label: '分红除息说明', tip: exDividendTip(position.exDividend) })
+                : position.moneyMarket === true
+                  ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
+                  : null)),
           h('td', null, h('button', {
             className: 'pt-btn',
             onClick: () => onSell(position),

@@ -89,6 +89,12 @@ export interface MarketDataPort {
    */
   moneyMarketFunds?(symbols: string[]): Promise<MoneyMarketLookupResult>
   /**
+   * Optional: today's ex-dividend signals for held funds, for the position
+   * hint only. It never feeds the ledger and may say "nothing yet" until the
+   * venue publishes the day's factor. Adapters without it leave the hint off.
+   */
+  exDividendHints?(symbols: string[], date: string): Promise<DistributionResult>
+  /**
    * Optional: resolve display names for instruments the ledger does not name.
    * Adapters that cannot answer leave it out rather than returning an error.
    */

@@ -206,6 +206,18 @@ export class CachedMarketData implements MarketDataPort {
     return this.inner.moneyMarketFunds(unique)
   }
 
+  /**
+   * Pass-through for the display-only ex-dividend probe. It deliberately does
+   * not touch `distributionsBySymbol`: caching "nothing published yet" for an
+   * hour here would make the 15:00 close think today had no distribution.
+   * The service throttles and remembers the answers it actually receives.
+   */
+  async exDividendHints(symbols: string[], date: string): Promise<DistributionResult> {
+    const unique = [...new Set(symbols)]
+    if (unique.length === 0 || this.inner.exDividendHints === undefined) return { state: 'ok', signals: {} }
+    return this.inner.exDividendHints(unique, date)
+  }
+
   async marketList(input: { board?: string; page?: number; pageSize?: number }): Promise<MarketListResult> {
     return this.remember(`list|${input.board ?? ''}|${input.page ?? 1}|${input.pageSize ?? 0}`, SEARCH_TTL_MS, () => this.inner.marketList(input))
   }

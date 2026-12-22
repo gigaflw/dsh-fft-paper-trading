@@ -560,6 +560,24 @@ export class FtshareMarketData implements MarketDataPort {
   }
 
   /**
+   * Funds that pay out on `date`, for the position hint.
+   *
+   * It reads the same per-date adjustment factor as the accrual, restricted to
+   * listed funds, but is kept as a separate port method: the hint is display
+   * only and a "not published yet" answer here must never stop the close from
+   * booking the payout later.
+   */
+  async exDividendHints(symbols: string[], date: string): Promise<DistributionResult> {
+    const funds: string[] = []
+    for (const raw of symbols) {
+      const parsed = tryParseSymbol(raw)
+      if (parsed.ok && parsed.symbol.kind === 'fund' && !funds.includes(parsed.symbol.id)) funds.push(parsed.symbol.id)
+    }
+    if (funds.length === 0) return { state: 'ok', signals: {} }
+    return this.distributions(funds, date)
+  }
+
+  /**
    * Money-market growth for each request's (fromDate, toDate] window.
    *
    * The ETF adjustment factor is identically 1 for money-market funds, so this
