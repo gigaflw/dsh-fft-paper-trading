@@ -304,7 +304,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
       ...(meta.initialCashCents === undefined ? {} : { initialCashCents: meta.initialCashCents }),
     }
     const service = new FuturesService({
-      repo: new FuturesRepo({ home, accountId: meta.id, logger }),
+      repo: new FuturesRepo({ home, accountId: meta.id, logger, ready: installationReady }),
       data: futuresCached,
       calendar: calendarPort,
       settings,
