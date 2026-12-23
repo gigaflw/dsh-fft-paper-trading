@@ -11,7 +11,7 @@
 
 /** Ledger schema version, independent from the stock ledger. */
 export const FUTURES_LEDGER_VERSION = 2
-/** Fixed account id; the futures account is single and separate. */
+/** Default futures account id; additional futures accounts use `fut-` ids. */
 export const FUTURES_ACCOUNT_ID = 'futures'
 
 export type FuturesExchange = 'SHFE' | 'INE' | 'DCE' | 'CZCE' | 'GFEX'
