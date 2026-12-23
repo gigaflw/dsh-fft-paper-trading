@@ -273,7 +273,7 @@ export type FuturesLedgerEvent =
       id: string
       ts: string
       type: 'fees.restated'
-      payload: { fills: number; feesBeforeCents: number; feesAfterCents: number; deltaCents: number }
+      payload: { fills: number; fillIds: string[]; feesBeforeCents: number; feesAfterCents: number; deltaCents: number }
     }
 
 /** Codes the futures risk layer reports; the first block is futures-specific. */

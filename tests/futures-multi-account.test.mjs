@@ -340,6 +340,39 @@ test('shared futures cache: settlement lookup forwards and separates trade dates
   assert.deepEqual(market.settleDates, ['2026-12-23', '2026-12-24'])
 })
 
+test('shared futures cache: concurrent settlement lookups for different dates never share in-flight work or entries', async () => {
+  const { port } = makeMarket()
+  const calls = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const datedPort = {
+    ...port,
+    async settle(symbols, tradeDate) {
+      calls.push(tradeDate)
+      if (tradeDate === '2026-12-23') await gate
+      const feePerLotCents = tradeDate === '2026-12-23' ? 100 : 300
+      return { state: 'ok', value: symbols.map(symbol => ({ symbol, feePerLotCents, longMarginRate: 0.09 })) }
+    },
+  }
+  const now = Date.parse('2026-12-23T10:00:00+08:00')
+  const cache = new CachedFuturesMarketData(datedPort, { now: () => now, batchWindowMs: 1 })
+  const oldDay = cache.settle([RB], '2026-12-23')
+  const nextDay = cache.settle([RB], '2026-12-24')
+  release()
+  const [a, b] = await Promise.all([oldDay, nextDay])
+  assert.equal(a.state, 'ok')
+  assert.equal(b.state, 'ok')
+  assert.equal(a.value[0].feePerLotCents, 100)
+  assert.equal(b.value[0].feePerLotCents, 300, 'a different date must not reuse the in-flight promise')
+  assert.deepEqual(calls.slice().sort(), ['2026-12-23', '2026-12-24'])
+  // The late-finishing older lookup must not overwrite the newer date's cache.
+  const againNew = await cache.settle([RB], '2026-12-24')
+  const againOld = await cache.settle([RB], '2026-12-23')
+  assert.equal(againNew.value[0].feePerLotCents, 300)
+  assert.equal(againOld.value[0].feePerLotCents, 100)
+  assert.equal(calls.length, 2, 'both per-date caches are reused')
+})
+
 test('shared futures cache: failure backoff, missing retry window and expired success not tradable', async () => {
   const { market, port } = makeMarket()
   let now = 0

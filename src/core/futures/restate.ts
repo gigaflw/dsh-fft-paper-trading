@@ -148,10 +148,14 @@ function rawParams(row: RestateSettleRow): RawSettleParams {
 
 function resolveRow(row: RestateSettleRow, symbol: string, settings: FuturesSettings) {
   const exchange = exchangeOfSymbol(symbol)
-  return resolveSettleInput(rawParams(row), {
+  const resolved = resolveSettleInput(rawParams(row), {
     ...(exchange === undefined ? {} : { exchange }),
     fallbackFeePerLotCents: settings.defaultFeePerLotCents,
-  }).settle
+  })
+  // An abnormal upstream unit falls back to the default fee for live safety,
+  // but historical restatement must not present that guess as an exact fee.
+  if (resolved.settle === undefined || resolved.warnings.some(text => text.includes('费率单位异常'))) return undefined
+  return resolved.settle
 }
 
 function writeSnapshot(target: SnapshotCarrier, snapshot: FeeSnapshot): void {
@@ -200,10 +204,14 @@ export function restateFuturesFees(
     if (next[index].type === 'account.reset') base = index
   }
   const filledOrderIds = new Set<string>()
+  const restatedFillIds = new Set<string>()
   for (const event of events) {
     if (event.type === 'order.filled') filledOrderIds.add(event.payload.orderId)
     if (event.type === 'position.forced_liquidation') {
       for (const order of event.payload.orders) filledOrderIds.add(order.id)
+    }
+    if (event.type === 'fees.restated') {
+      for (const fillId of event.payload.fillIds ?? []) restatedFillIds.add(fillId)
     }
   }
   // Earlier epochs were discarded by a reset; leave them as historical raw data.
@@ -269,7 +277,7 @@ export function restateFuturesFees(
       }
       case 'order.filled': {
         const fill = target.payload.fill
-        if (eligible && isLegacyFeeSnapshot(fill)) {
+        if (eligible && isLegacyFeeSnapshot(fill) && !restatedFillIds.has(fill.id)) {
           const order = working.orders[fill.orderId]
           const snapshot = order === undefined ? undefined : feeSnapshotOf(order)
           if (order === undefined || snapshot === undefined || isFallbackZero(snapshot)) {
@@ -301,7 +309,7 @@ export function restateFuturesFees(
           const originalFills = source.type === 'position.forced_liquidation' ? source.payload.fills : []
           for (let fillIndex = 0; fillIndex < target.payload.fills.length; fillIndex += 1) {
             const fill = target.payload.fills[fillIndex]
-            if (!isLegacyFeeSnapshot(fill)) continue
+            if (!isLegacyFeeSnapshot(fill) || restatedFillIds.has(fill.id)) continue
             const position = working.positions[positionKey(fill.symbol, fill.side)]
             const snapshot = position === undefined ? undefined : feeSnapshotOf(position)
             if (position === undefined || snapshot === undefined || isFallbackZero(snapshot)) {
@@ -358,7 +366,13 @@ export function restateFuturesFees(
       id: `evt-${seq}`,
       ts: options.ts,
       type: 'fees.restated',
-      payload: { fills: changes.length, feesBeforeCents, feesAfterCents, deltaCents: feesAfterCents - feesBeforeCents },
+      payload: {
+        fills: changes.length,
+        fillIds: changes.map(item => item.fillId),
+        feesBeforeCents,
+        feesAfterCents,
+        deltaCents: feesAfterCents - feesBeforeCents,
+      },
     })
   }
   const feesBeforeCents = changes.reduce((sum, item) => sum + item.feesBeforeCents, 0)

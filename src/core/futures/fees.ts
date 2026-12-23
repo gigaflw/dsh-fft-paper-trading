@@ -66,10 +66,11 @@ export function resolveSettleInput(
     // still per-mille rates, not fractions.
     const per = options.exchange === 'SHFE' || options.exchange === 'INE' ? 1000 : 10000
     const fraction = rate / per
-    // A real ad-valorem fee is well below 0.05% of notional (BC/LU publish
-    // 10, which would be 1% if read as a rate; INE offset_today_fee can be
-    // yuan/lot). Refuse implausible values instead of inventing a fee.
-    if (fraction > 0.0005) return undefined
+    // Real ad-valorem fees stay well below 0.5% of notional (EC publishes
+    // 0.6 per-mille = 0.06%; BC/LU publish 10, which would be 1% if read as a
+    // rate, and INE offset_today_fee can be yuan/lot). Refuse implausible
+    // values instead of inventing a fee.
+    if (fraction > 0.005) return undefined
     return fraction
   }
   const toEstimate = (fraction: number | undefined): number | undefined => {

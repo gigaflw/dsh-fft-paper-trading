@@ -111,9 +111,9 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
   private readonly finalOpens = new Map<string, { kind: 'ok'; quote: FuturesRawQuote } | { kind: 'missing'; notice?: string }>()
   private readonly openInflight = new Map<string, Promise<{ kind: 'ok'; quote: FuturesRawQuote } | { kind: 'missing'; notice?: string }>>()
   private readonly limitsBySymbol = new Map<string, TableEntry<FuturesRawLimit>>()
-  private readonly settleBySymbol = new Map<string, TableEntry<FuturesRawSettle>>()
+  /** Settlement tables are keyed by the requested trade date so live and historical lookups never mix. */
+  private readonly settleByDate = new Map<string, Map<string, TableEntry<FuturesRawSettle>>>()
   private tableDate = ''
-  private settleDate = ''
   /** Marker: the shared hub owns close fallback and final settlement prices. */
   readonly resolvesCloses = true
   readonly ownsMarketState = true
@@ -169,7 +169,7 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
     this.closeInflight.clear()
     this.openInflight.clear()
     this.limitsBySymbol.clear()
-    this.settleBySymbol.clear()
+    this.settleByDate.clear()
     this.failureCache.clear()
     if (this.quoteTimer !== undefined) {
       clearTimeout(this.quoteTimer)
@@ -386,11 +386,70 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
     const unique = uniqueSymbols(symbols)
     if (unique.length === 0) return { state: 'ok', value: [] }
     const date = tradeDate ?? this.tradeDate()
-    if (date !== this.settleDate) {
-      this.settleDate = date
-      this.settleBySymbol.clear()
+    let entries = this.settleByDate.get(date)
+    if (entries === undefined) {
+      entries = new Map()
+      this.settleByDate.set(date, entries)
     }
-    return this.cachedTable('settle', unique, this.settleBySymbol, list => this.inner.settle(list, date))
+    return this.cachedSettleTable(date, unique, entries)
+  }
+
+  /** Per-date settlement cache; concurrent lookups for different dates stay independent. */
+  private async cachedSettleTable(
+    date: string,
+    symbols: readonly string[],
+    entries: Map<string, TableEntry<FuturesRawSettle>>,
+  ): Promise<FuturesDataResult<FuturesRawSettle[]>> {
+    const now = this.now()
+    const generation = this.generation
+    const needed: string[] = []
+    for (const symbol of symbols) {
+      const hit = entries.get(symbol)
+      if (hit === undefined) { needed.push(symbol); continue }
+      if (hit.kind === 'ok') continue
+      if (now - hit.at >= this.tableFailureMs) { entries.delete(symbol); needed.push(symbol) }
+    }
+    if (needed.length > 0) {
+      let result: FuturesDataResult<FuturesRawSettle[]>
+      try {
+        result = await this.singleFlight(`settle:${date}:${needed.join(',')}`, () => this.inner.settle(needed, date), this.tableFailureMs, true)
+      } catch (error) {
+        return { state: 'failed', notice: error instanceof Error ? error.message : String(error) }
+      }
+      if (this.generation !== generation) {
+        return { state: 'failed', notice: '数据源已切换，请重试' }
+      }
+      if (result.state === 'ok') {
+        const got = new Map((result.value ?? []).map(row => [row.symbol, row]))
+        for (const symbol of needed) {
+          const row = got.get(symbol)
+          if (row !== undefined) entries.set(symbol, { kind: 'ok', value: row })
+          else entries.set(symbol, { kind: 'missing', at: this.now(), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) })
+        }
+      } else {
+        for (const symbol of needed) {
+          entries.set(symbol, { kind: result.state === 'denied' ? 'denied' : 'failed', at: this.now(), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) })
+        }
+      }
+    }
+    const values: FuturesRawSettle[] = []
+    const notices: string[] = []
+    let failure: 'denied' | 'failed' | undefined
+    let noticeCode: string | undefined
+    for (const symbol of symbols) {
+      const hit = entries.get(symbol)
+      if (hit === undefined) continue
+      if (hit.kind === 'ok') values.push(hit.value)
+      else {
+        if (hit.notice !== undefined) notices.push(hit.notice)
+        if (hit.noticeCode !== undefined && noticeCode === undefined) noticeCode = hit.noticeCode
+        if (hit.kind === 'denied' || hit.kind === 'failed') failure = hit.kind === 'denied' && failure !== 'failed' ? 'denied' : 'failed'
+      }
+    }
+    const notice = joinNotices(notices)
+    if (values.length > 0) return { state: 'ok', value: values, ...(notice === undefined ? {} : { notice }), ...(noticeCode === undefined ? {} : { noticeCode }) }
+    if (failure !== undefined) return { state: failure, ...(notice === undefined ? {} : { notice }), ...(noticeCode === undefined ? {} : { noticeCode }) }
+    return { state: 'ok', value: [], ...(notice === undefined ? {} : { notice }), ...(noticeCode === undefined ? {} : { noticeCode }) }
   }
 
   /** Per-contract daily cache shared by every account; missing/failure backs off for a minute. */
@@ -404,7 +463,6 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
     if (date !== this.tableDate) {
       this.tableDate = date
       this.limitsBySymbol.clear()
-      this.settleBySymbol.clear()
     }
     const now = this.now()
     const generation = this.generation

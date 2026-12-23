@@ -74,6 +74,7 @@ test('restate-fees: previews then rewrites an old zero-fee roll with day points 
     subject.data.settleMap.set(eb1.symbol, { symbol: eb1.symbol, feePerLotCents: 100, closeTodayFeePerLotCents: 100, longMarginRate: 0.1 })
     subject.data.settleMap.set(eb2.symbol, { symbol: eb2.symbol, feePerLotCents: 100, closeTodayFeePerLotCents: 100, longMarginRate: 0.07 })
 
+    subject.data.settleDates.length = 0
     const preview = await subject.service.restateFees()
     assert.equal(preview.applied, false)
     assert.equal(preview.changed, true)
@@ -90,6 +91,11 @@ test('restate-fees: previews then rewrites an old zero-fee roll with day points 
       [eb2.symbol, 'open', 100, 100],
     ])
     assert.deepEqual(preview.unresolved, [])
+    assert.deepEqual(
+      [...new Set(subject.data.settleDates)].sort(),
+      ['2026-12-18', '2026-12-21'],
+      'fills on Dec 21/22 use the last settlement published strictly before each trade date',
+    )
     assert.equal(await readFile(eventsPath(subject.home, 'futures'), 'utf8'), rawBefore, 'preview must not write the ledger')
 
     const applied = await subject.service.restateFees(true)
@@ -104,7 +110,11 @@ test('restate-fees: previews then rewrites an old zero-fee roll with day points 
     const rawAfter = await readFile(eventsPath(subject.home, 'futures'), 'utf8')
     const events = parseEvents(rawAfter)
     assert.equal(events.at(-1).type, 'fees.restated')
-    assert.deepEqual(events.at(-1).payload, { fills: 3, feesBeforeCents: 0, feesAfterCents: 300, deltaCents: 300 })
+    assert.deepEqual(
+      { ...events.at(-1).payload, fillIds: events.at(-1).payload.fillIds.length },
+      { fills: 3, fillIds: 3, feesBeforeCents: 0, feesAfterCents: 300, deltaCents: 300 },
+    )
+    assert.deepEqual(events.at(-1).payload.fillIds, preview.fills.map(fill => fill.fillId))
     assert.deepEqual(replayFutures(events, 'futures').issues, [])
     const points = new Map(events.filter(event => event.type === 'day.closed').map(event => [event.payload.date, event.payload]))
     const d1 = points.get('2026-12-21')
@@ -330,9 +340,110 @@ test('settle resolver: small published per-mille rates are not mistaken for frac
   // Per-10,000 exchanges still divide by their own unit.
   const iron = resolveSettleInput({ feePerLotCents: 0, rawFeeRate: 1 }, { exchange: 'DCE', fallbackFeePerLotCents: 0 })
   assert.equal(iron.settle.feeRate, 0.0001)
+  // EC publishes 0.6 per-mille = 0.06% of notional, above the old 0.05% cap.
+  const ec = resolveSettleInput({ feePerLotCents: 0, rawFeeRate: 0.6 }, { exchange: 'SHFE', fallbackFeePerLotCents: 0 })
+  assert.equal(ec.settle.feeRate, 0.0006)
+  assert.doesNotMatch(ec.warnings.join(''), /单位异常/)
   // Implausibly large values remain refused rather than silently overcharging.
   const abnormal = resolveSettleInput({ feePerLotCents: 0, rawFeeRate: 10 }, { exchange: 'INE', fallbackFeePerLotCents: 0 })
   assert.equal(abnormal.settle.feeRate, undefined)
   assert.equal(abnormal.settle.feePerLotCents, 0)
   assert.match(abnormal.warnings.join(''), /费率单位异常/)
+})
+
+test('restate-fees: a genuine zero fee is restated once and then stays idempotent', async () => {
+  const subject = setup('restate-zero', clockAt(DATE1, AM))
+  try {
+    subject.data.settleMap.clear()
+    await subject.service.place(draft(), 'old-zero-open')
+    // Exchange genuinely publishes zero fees (no rate fields at all).
+    subject.data.settleMap.set(SYMBOL, { symbol: SYMBOL, feePerLotCents: 0, closeTodayFeePerLotCents: 0, longMarginRate: 0.09 })
+    const first = await subject.service.restateFees(true)
+    assert.equal(first.applied, true)
+    assert.equal(first.changed, true)
+    assert.equal(first.restatedCount, 1)
+    assert.equal(first.deltaCents, 0)
+    const rawAfterFirst = await readFile(eventsPath(subject.home, 'futures'), 'utf8')
+    const events = parseEvents(rawAfterFirst)
+    assert.equal(events.at(-1).type, 'fees.restated')
+    assert.equal(events.at(-1).payload.fillIds.length, 1)
+    assert.equal(events.filter(event => event.type === 'fees.restated').length, 1)
+
+    const second = await subject.service.restateFees()
+    assert.equal(second.changed, false)
+    assert.equal(second.restatedCount, 0)
+    assert.deepEqual(second.unresolved, [])
+    const backups = (await readdir(`${subject.home}/paper-trading/futures/backups`)).length
+    const again = await subject.service.restateFees(true)
+    assert.equal(again.applied, false)
+    assert.equal(again.changed, false)
+    assert.equal(await readFile(eventsPath(subject.home, 'futures'), 'utf8'), rawAfterFirst)
+    assert.equal((await readdir(`${subject.home}/paper-trading/futures/backups`)).length, backups)
+  } finally {
+    await close(subject)
+  }
+})
+
+test('restate-fees: an abnormal upstream rate unit is reported unresolved instead of booked as zero', async () => {
+  const subject = setup('restate-abnormal', clockAt(DATE1, AM))
+  try {
+    subject.data.settleMap.clear()
+    await subject.service.place(draft(), 'old-abnormal-open')
+    // A per-mille value of 10 would be 1% of notional: the resolver refuses it.
+    subject.data.settleMap.set(SYMBOL, {
+      symbol: SYMBOL, feePerLotCents: 0, closeTodayFeePerLotCents: undefined, longMarginRate: 0.09, feeRate: 10,
+    })
+    const preview = await subject.service.restateFees()
+    assert.equal(preview.changed, false)
+    assert.equal(preview.restatedCount, 0)
+    assert.equal(preview.unresolved.length, 1)
+    assert.match(preview.unresolved[0].reason, /缺少成交日可用的交易所结算手续费参数/)
+    const applied = await subject.service.restateFees(true)
+    assert.equal(applied.applied, false)
+    assert.equal(applied.changed, false)
+  } finally {
+    await close(subject)
+  }
+})
+
+test('restate-fees: slow history fetch does not hold the write queue and retries after a new event', async () => {
+  const subject = setup('restate-concurrent', clockAt(DATE1, AM))
+  try {
+    subject.data.settleMap.clear()
+    await subject.service.place(draft(), 'old-concurrent-open')
+    subject.data.settleMap.set(SYMBOL, { symbol: SYMBOL, feePerLotCents: 300, closeTodayFeePerLotCents: 600, longMarginRate: 0.09 })
+    const original = subject.data.settle.bind(subject.data)
+    let release
+    let enteredResolve
+    const entered = new Promise(resolve => { enteredResolve = resolve })
+    const gate = new Promise(resolve => { release = resolve })
+    let first = true
+    subject.data.settle = async (symbols, tradeDate) => {
+      if (first) {
+        first = false
+        enteredResolve()
+        await gate
+      }
+      return original(symbols, tradeDate)
+    }
+    const pending = subject.service.restateFees(true)
+    await entered
+    // While the network fetch is pending, an ordinary ledger write must finish.
+    const write = await Promise.race([
+      subject.service.updateSettings({ feeMultiplier: 1 }).then(() => 'written'),
+      new Promise(resolve => setTimeout(() => resolve('blocked'), 500)),
+    ])
+    assert.equal(write, 'written', 'history fetch must happen outside the ledger write queue')
+    release()
+    const applied = await pending
+    assert.equal(applied.applied, true)
+    assert.equal(applied.deltaCents, 300)
+    const events = parseEvents(await readFile(eventsPath(subject.home, 'futures'), 'utf8'))
+    const settingsIndex = events.findIndex(event => event.type === 'account.settings')
+    const markerIndex = events.findIndex(event => event.type === 'fees.restated')
+    assert.ok(settingsIndex >= 0 && markerIndex > settingsIndex, 'restatement lands after the racing event it retried around')
+    assert.deepEqual(replayFutures(events, 'futures').issues, [])
+  } finally {
+    await close(subject)
+  }
 })

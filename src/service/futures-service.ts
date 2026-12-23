@@ -38,7 +38,7 @@ import type {
   FuturesRawSettle,
 } from '../data/futures-market-data-port.js'
 import type { TradingCalendarPort } from '../data/trading-calendar-port.js'
-import { todayTradeDate } from '../core/calendar.js'
+import { addDays, todayTradeDate } from '../core/calendar.js'
 import { emptyState, normalizeFuturesSettings } from '../core/futures/ledger.js'
 import { cancelOrder, closeDay, depositCash, openAccount, openDay, resetAccount, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash } from '../core/futures/engine.js'
 import { resolveSettleInput } from '../core/futures/fees.js'
@@ -91,6 +91,9 @@ import type { FuturesStore } from '../store/futures-repo.js'
 /** Data calls are chunked to the adapter's documented 20-symbol batch cap. */
 const SYMBOL_BATCH = 20
 const MAX_CONTRACTS = 500
+
+/** Internal retry signal: the ledger changed while historical fees were fetched. */
+class RestatementStaleError extends Error {}
 
 /**
  * Retry gap after a failed contract-index refresh.
@@ -900,12 +903,32 @@ export class FuturesService {
       const planned = await this.planFeeRestatement(events, state.lastSeq)
       return { ...planned.report, applied: false }
     }
-    const outcome = await this.options.repo.rewriteEvents(async (events) => {
-      // Fetching happens inside the write queue so no fill can land between
-      // planning and replacement.
-      const planned = await this.planFeeRestatement(events, events[events.length - 1]?.seq ?? 0)
-      return { events: planned.events, value: planned.report, changed: planned.report.changed }
-    })
+    type Outcome = { state: FuturesAccountState; value: FuturesFeeRestatementReport; backedUp: boolean; backupName?: string }
+    let outcome: Outcome | undefined
+    // Fetch history outside the write queue, then swap the pure result in only
+    // if no event landed meanwhile. A racing write retries from a fresh read;
+    // after a few attempts fall back to holding the queue during the fetch.
+    for (let attempt = 0; attempt < 3 && outcome === undefined; attempt += 1) {
+      const snapshot = await this.options.repo.readEvents()
+      const throughSeq = snapshot[snapshot.length - 1]?.seq ?? 0
+      const rows = await this.fetchFeeRestatementRows(snapshot, throughSeq)
+      try {
+        outcome = await this.options.repo.rewriteEvents((events) => {
+          const currentSeq = events[events.length - 1]?.seq ?? 0
+          if (events.length !== snapshot.length || currentSeq !== throughSeq) throw new RestatementStaleError()
+          const planned = this.applyFeeRestatement(events, throughSeq, rows)
+          return { events: planned.events, value: planned.report, changed: planned.report.changed }
+        })
+      } catch (error) {
+        if (!(error instanceof RestatementStaleError) || attempt === 2) throw error
+      }
+    }
+    if (outcome === undefined) {
+      outcome = await this.options.repo.rewriteEvents(async (events) => {
+        const planned = await this.planFeeRestatement(events, events[events.length - 1]?.seq ?? 0)
+        return { events: planned.events, value: planned.report, changed: planned.report.changed }
+      })
+    }
     return {
       ...outcome.value,
       applied: outcome.backedUp,
@@ -914,6 +937,22 @@ export class FuturesService {
   }
 
   private async planFeeRestatement(events: readonly FuturesLedgerEvent[], throughSeq: number) {
+    const rows = await this.fetchFeeRestatementRows(events, throughSeq)
+    return this.applyFeeRestatement(events, throughSeq, rows)
+  }
+
+  private applyFeeRestatement(
+    events: readonly FuturesLedgerEvent[],
+    throughSeq: number,
+    rows: ReadonlyMap<string, RestateSettleRow>,
+  ) {
+    return restateFuturesFees(events, this.accountId, (symbol, tradeDate) => rows.get(`${tradeDate}|${symbol}`), {
+      ts: this.ts(),
+      throughSeq,
+    })
+  }
+
+  private async fetchFeeRestatementRows(events: readonly FuturesLedgerEvent[], throughSeq: number): Promise<Map<string, RestateSettleRow>> {
     const filledOrderIds = new Set<string>()
     for (const event of events) {
       if (event.seq > throughSeq) continue
@@ -933,9 +972,14 @@ export class FuturesService {
     }
     const rows = new Map<string, RestateSettleRow>()
     for (const [tradeDate, symbols] of [...needed].sort(([a], [b]) => a.localeCompare(b))) {
+      // Daily settlement parameters are published after the close and govern
+      // the next session. A fill on trade date D was therefore charged under
+      // the latest table strictly before D (the same table live matching used
+      // intraday), never D's own closing snapshot.
+      const tableDate = await this.previousTradingDay(tradeDate)
       let result: FuturesDataResult<FuturesRawSettle[]>
       try {
-        result = await this.options.data.settle([...symbols], tradeDate)
+        result = await this.options.data.settle([...symbols], tableDate)
       } catch {
         continue
       }
@@ -943,10 +987,19 @@ export class FuturesService {
         rows.set(`${tradeDate}|${row.symbol}`, row)
       }
     }
-    return restateFuturesFees(events, this.accountId, (symbol, tradeDate) => rows.get(`${tradeDate}|${symbol}`), {
-      ts: this.ts(),
-      throughSeq,
-    })
+    return rows
+  }
+
+  /** Last trading day strictly before `date`; weekday fallback still lets the adapter walk back over holidays. */
+  private async previousTradingDay(date: string): Promise<string> {
+    try {
+      const days = await this.options.calendar.tradingDays(addDays(date, -30), addDays(date, -1))
+      const previous = days[days.length - 1]
+      if (previous !== undefined) return previous
+    } catch {
+      // Fall through to the previous calendar day; the adapter skips empty tables.
+    }
+    return addDays(date, -1)
   }
 
   // ---------------------------------------------------------------- writing --
