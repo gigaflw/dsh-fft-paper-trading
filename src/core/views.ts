@@ -19,15 +19,65 @@ import { profileOf } from './instrument.js'
 import { priceLimitFor } from './price-limit.js'
 import type { AccountState, FillRecord, Order, Position } from './types.js'
 
+interface HoldingDividends {
+  /** Cash dividends booked during the current holding cycle, in cents. */
+  bookedCents: number
+  /** Today's confirmed ex-dividend payout not booked yet, in cents. */
+  receivableCents: number
+}
+
+/**
+ * Cash dividends already booked for each symbol in its current holding cycle.
+ *
+ * The cycle opens on a fill that takes the position from flat to long and
+ * closes when a sale returns it to flat. Old dividends from a previous cycle
+ * must not make a freshly bought position look profitable, and interest on
+ * idle cash is not tied to any symbol. This is display attribution only; the
+ * ledger keeps dividends as cash income and never rewrites position cost.
+ */
+function bookedDividendsBySymbol(state: AccountState): Map<string, Map<string, number>> {
+  const running = new Map<string, number>()
+  const openedAt = new Map<string, { ts: string; tradeDate: string }>()
+  for (const fill of state.fills) {
+    const previous = running.get(fill.symbol) ?? 0
+    if (fill.side === 'buy') {
+      if (previous <= 0) openedAt.set(fill.symbol, { ts: fill.ts, tradeDate: fill.tradeDate })
+      running.set(fill.symbol, previous + fill.qty)
+    } else {
+      const left = Math.max(0, previous - fill.qty)
+      running.set(fill.symbol, left)
+      if (left === 0) openedAt.delete(fill.symbol)
+    }
+  }
+  const booked = new Map<string, Map<string, number>>()
+  for (const record of state.income) {
+    if (record.kind !== 'dividend' || record.symbol === undefined) continue
+    const start = openedAt.get(record.symbol)
+    if (start === undefined) continue
+    if (record.date < start.tradeDate || record.ts < start.ts) continue
+    // Keyed by (symbol, date) so the view can tell an unbooked receivable
+    // from the same payout once close or the late-booking path has recorded it.
+    let byDate = booked.get(record.symbol)
+    if (byDate === undefined) {
+      byDate = new Map()
+      booked.set(record.symbol, byDate)
+    }
+    byDate.set(record.date, (byDate.get(record.date) ?? 0) + record.amountCents)
+  }
+  return booked
+}
+
 export function toPositionView(
   position: Position,
   moneyMarket = false,
   exDividend?: AccountView['positions'][number]['exDividend'],
+  dividends: HoldingDividends = { bookedCents: 0, receivableCents: 0 },
 ): AccountView['positions'][number] {
   const profile = profileOf(position.symbol, position.name)
   const avgCost = position.qty > 0 ? position.costCents / position.qty / 100 : 0
   const marketValueCents = position.lastPrice === undefined ? position.costCents : amountCents(position.lastPrice, position.qty)
   const unrealized = marketValueCents - position.costCents
+  const inclusive = unrealized + dividends.bookedCents + dividends.receivableCents
   return {
     symbol: position.symbol,
     name: position.name,
@@ -38,6 +88,10 @@ export function toPositionView(
     marketValueCents,
     unrealizedPnlCents: unrealized,
     unrealizedPnlPct: position.costCents > 0 ? unrealized / position.costCents : 0,
+    bookedDividendCents: dividends.bookedCents,
+    receivableDividendCents: dividends.receivableCents,
+    inclusivePnlCents: inclusive,
+    inclusivePnlPct: position.costCents > 0 ? inclusive / position.costCents : 0,
     ...(moneyMarket ? { moneyMarket: true } : {}),
     ...(exDividend === undefined ? {} : { exDividend }),
     unit: profile.unit,
@@ -113,15 +167,34 @@ export function toAccountView(
   moneyMarketSymbols?: ReadonlySet<string>,
   exDividends?: ReadonlyMap<string, NonNullable<AccountView['positions'][number]['exDividend']>>,
 ): AccountView {
+  const booked = bookedDividendsBySymbol(state)
+  // A receivable is outstanding only until any path books that symbol/date.
+  // Normal close and late booking both append an etf-adj-factor dividend, so
+  // once that record exists the asset is cash and must not be counted twice.
+  const receivableBySymbol = new Map<string, number>()
+  let receivableCents = 0
+  if (exDividends !== undefined) {
+    for (const [symbol, hint] of exDividends) {
+      if ((booked.get(symbol)?.get(hint.date) ?? 0) > 0) continue
+      receivableBySymbol.set(symbol, hint.amountCents)
+      receivableCents += hint.amountCents
+    }
+  }
   const positions = Object.values(state.positions)
     .map(position => toPositionView(
       position,
       moneyMarketSymbols?.has(position.symbol) === true,
       exDividends?.get(position.symbol),
+      {
+        bookedCents: [...(booked.get(position.symbol)?.values() ?? [])].reduce((sum, amount) => sum + amount, 0),
+        receivableCents: receivableBySymbol.get(position.symbol) ?? 0,
+      },
     ))
     .sort((a, b) => a.symbol.localeCompare(b.symbol))
   const marketValueCents = positions.reduce((sum, item) => sum + (item.marketValueCents ?? 0), 0)
-  const equity = state.cashCents + marketValueCents
+  // Receivable dividends are display assets until the ledger books them as
+  // cash. They lift total assets and P&L but never become spendable cash.
+  const equity = state.cashCents + marketValueCents + receivableCents
   const lastPoint = state.dayEquity[state.dayEquity.length - 1]
   const baseline = lastPoint !== undefined && lastPoint.date < state.tradeDate ? lastPoint.equityCents : state.initialCashCents
   const netCashFlow = netCashFlowCents(state)
@@ -136,6 +209,7 @@ export function toAccountView(
     initialCash: state.initialCashCents / 100,
     cash: state.cashCents / 100,
     marketValue: marketValueCents / 100,
+    dividendReceivable: receivableCents / 100,
     equity: equity / 100,
     pnl: pnl / 100,
     pnlPct: invested > 0 ? pnl / invested : 0,

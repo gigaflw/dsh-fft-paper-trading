@@ -759,6 +759,9 @@
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '累计盈亏'), h('div', { className: `pt-stat-value ${tone(account.pnl)}` }, signed(account.pnl))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '今日盈亏'), h('div', { className: `pt-stat-value ${tone(account.todayPnl)}` }, signed(account.todayPnl))),
           ),
+          account.dividendReceivable > 0
+            ? h('div', { className: 'pt-note' }, `应收现金红利 ${money(account.dividendReceivable)} 已计入总资产和累计盈亏，入账前不计入可用现金`)
+            : null,
           error ? h(Reveal, null, h('div', { className: 'pt-error', title: error.detail || undefined },
             h('span', { className: 'pt-error-text' }, error.text),
             h('button', {

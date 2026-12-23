@@ -586,37 +586,43 @@ test('browser bundle: the ticket default waits for the selected account', () => 
   assert.match(source, /if \(account\.accountId !== undefined && currentAccountId !== null/)
 })
 
-test('browser bundle: floating P&L and money-market rows explain their calculation', () => {
-  // The column hint spells out the price-only formula so a red money-market
-  // row is not mistaken for a missing yield bug.
-  assert.match(source, /const FLOAT_PNL_TIP = '浮盈亏 =（现价 − 成本价）× 数量。/)
-  assert.ok(source.includes('不含现金分红、利息和基金收益'))
-  // The money-market hint is attached only to classified positions and says
-  // where the yield actually goes.
+test('browser bundle: the floating P&L column is inclusive and shows its breakdown', () => {
+  // The header keeps the familiar name but states that distributions are included.
+  assert.match(source, /const FLOAT_PNL_TIP = '浮盈亏为含息口径：价差浮盈亏 \+ 已入账现金红利 \+ 应收现金红利。/)
+  assert.ok(source.includes('除息日价格下调由现金红利补回，不是亏损'))
+  // Money-market yield joins the inclusive figure only once it is booked.
   assert.match(source, /const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提/)
-  assert.ok(source.includes('不冲减持仓成本'))
-  assert.ok(source.includes('实际收益看现金和复盘里的“分红/利息”'))
+  assert.ok(source.includes('入账后体现在本列的已入账现金红利里，未入账前只算价差'))
+  assert.match(source, /function inclusivePnl\(position\)/)
+  assert.match(source, /function pnlTip\(position\)/)
+  assert.ok(source.includes('含息浮盈亏 = 价差浮盈亏 ${cents(priceCents)} + 已入账现金红利 ${cents(bookedCents)} + 应收现金红利 ${cents(receivableCents)} = ${cents(inclusiveCents)}。'))
+  assert.ok(source.includes('列头沿用浮盈亏，实际为含息口径；尚未入账的应收现金红利只作展示，不计入可用现金。'))
+  assert.match(source, /function hasPnlDetail\(position\)/)
+  assert.match(source, /function marketValueText\(position\)/)
+  assert.ok(source.includes("if (!isFiniteNumber(position.lastPrice)) return '—'"))
+  assert.ok(source.includes('Math.round(position.qty * position.lastPrice * 100)'))
   assert.match(source, /function HelpMark\(\{ label, tip \}\)/)
   assert.match(source, /onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide/)
   assert.match(source, /className: 'pt-help-pop', role: 'tooltip'/)
-  // The fund-specific hint trails that row's floating P&L value in the same
-  // right-hand slot as the header hint, not beside the instrument name.
-  assert.match(source, /h\('td', \{ className: tone\(position\.unrealizedPnlCents \?\? 0\) \},\s*h\('span', \{ className: 'pt-pnl' \},\s*h\('span', \{ className: 'pt-pnl-value' \}, cents\(position\.unrealizedPnlCents\)\),\s*position\.exDividend !== undefined && position\.exDividend !== null\s*\? h\(HelpMark, \{ label: '分红除息说明', tip: exDividendTip\(position\.exDividend\) \}\)\s*: position\.moneyMarket === true\s*\? h\(HelpMark/)
-  assert.equal((source.match(/position\.moneyMarket === true\s*\? h\(HelpMark/g) ?? []).length, 2)
-  assert.equal((source.match(/label: '分红除息说明'/g) ?? []).length, 2, 'both holdings tables explain ex-dividend rows')
-  assert.match(source, /function exDividendTip\(hint\)/)
-  assert.ok(source.includes('除息日价格按分红下调，不是亏损'))
-  assert.ok(source.includes('红利计入现金，持仓浮盈亏仍只算价差'))
-  assert.match(source, /price\(hint\.perShare, 4\)/)
-  assert.match(source, /count\(hint\.qty\)/)
-  assert.match(source, /cents\(hint\.amountCents\)/)
-  assert.equal((source.match(/h\('td', null, position\.name \?\? '—'\),/g) ?? []).length, 2, 'names must not carry the fund hint')
+  // Both holdings tables show one inclusive number in the same fixed slot; the
+  // details live in the bubble instead of extra visible columns or sub-rows.
+  assert.match(source, /h\('td', \{ className: tone\(position\.inclusivePnlCents \?\? position\.unrealizedPnlCents \?\? 0\) \},\s*h\('span', \{ className: 'pt-pnl' \},\s*h\('span', \{ className: 'pt-pnl-value' \}, cents\(position\.inclusivePnlCents \?\? position\.unrealizedPnlCents\)\),\s*hasPnlDetail\(position\)\s*\? h\(HelpMark, \{ label: '含息浮盈亏说明', tip: pnlTip\(position\) \}\)\s*: null\)\)/)
+  assert.equal((source.match(/className: 'pt-pnl-value' \}, cents\(position\.inclusivePnlCents/g) ?? []).length, 2)
+  assert.equal((source.match(/label: '含息浮盈亏说明'/g) ?? []).length, 2, 'both holdings tables explain inclusive rows')
+  assert.equal((source.match(/h\('td', null, position\.name \?\? '—'\),/g) ?? []).length, 2, 'names must not carry the row hint')
   assert.match(source, /\.pt-pnl-value \{ display:inline-block; width:82px; text-align:right; font-variant-numeric:tabular-nums; \}/)
   assert.equal((source.match(/className: 'pt-pnl-value'/g) ?? []).length, 4, 'both P&L headers and both data columns use the fixed slot')
-  assert.equal((source.match(/className: 'pt-pnl-value' \}, '浮盈亏'\)/g) ?? []).length, 2, 'both headers use the same numeric slot')
+  assert.equal((source.match(/className: 'pt-pnl-value' \}, '浮盈亏'\)/g) ?? []).length, 2, 'both headers keep the name 浮盈亏')
   assert.ok(!source.includes('pt-pnl-gutter'), 'no leading gutter remains')
-  assert.equal((source.match(/label: '浮盈亏计算方式'/g) ?? []).length, 2, 'both holdings tables need the column hint')
-  assert.equal((source.match(/label: '货币基金收益计算方式'/g) ?? []).length, 2, 'both holdings tables need the fund hint')
+  assert.equal((source.match(/label: '浮盈亏计算方式'/g) ?? []).length, 2, 'both header hints describe the inclusive convention')
+  // 市值 is one extra visible column in each table, between 现价 and 浮盈亏.
+  assert.equal((source.match(/'数量', '可卖', '成本', '现价', '市值'/g) ?? []).length, 2, 'both holdings tables add market value after the last price')
+  assert.equal((source.match(/h\('td', null, marketValueText\(position\)\),/g) ?? []).length, 2, 'both holdings tables render quantity × last price')
+  assert.equal((source.match(/h\('th', \{ key: '浮盈亏' \}/g) ?? []).length, 2, 'the P&L column remains one column per stock holdings table')
+  assert.equal((source.match(/h\('th'[^\n]*'市值'/g) ?? []).length, 0, 'market value joins the shared header label list')
+  // The account summary surfaces the receivable as a display asset, not cash.
+  assert.match(source, /account\.dividendReceivable > 0/)
+  assert.ok(source.includes('应收现金红利 ${money(account.dividendReceivable)} 已计入总资产和累计盈亏，入账前不计入可用现金'))
   // The visible question mark needs its own compact style and keyboard focus.
   assert.match(source, /\.pt-help \{[^}]*cursor:help/)
   assert.match(source, /\.pt-help:hover, \.pt-help:focus/)

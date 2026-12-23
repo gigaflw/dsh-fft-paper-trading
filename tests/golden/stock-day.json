@@ -10,6 +10,7 @@
           "initialCash": 1000000,
           "cash": 1000000,
           "marketValue": 0,
+          "dividendReceivable": 0,
           "equity": 1000000,
           "pnl": 0,
           "pnlPct": 0,
@@ -384,6 +385,7 @@
           "initialCash": 1000000,
           "cash": 810148.05,
           "marketValue": 199800,
+          "dividendReceivable": 0,
           "equity": 1009948.05,
           "pnl": -51.95,
           "pnlPct": -0.00005143564356435643,
@@ -402,6 +404,10 @@
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
               "unrealizedPnlPct": -0.0002600236942939407,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -1424,
+              "inclusivePnlPct": -0.0002600236942939407,
               "unit": "股",
               "priceDecimals": 2
             },
@@ -415,6 +421,10 @@
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
               "unrealizedPnlPct": -0.0002599117457984553,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -3771,
+              "inclusivePnlPct": -0.0002599117457984553,
               "unit": "股",
               "priceDecimals": 2
             }
@@ -443,6 +453,7 @@
           "initialCash": 1000000,
           "cash": 805148.05,
           "marketValue": 199800,
+          "dividendReceivable": 0,
           "equity": 1004948.05,
           "pnl": -51.95,
           "pnlPct": -0.000051691542288557216,
@@ -461,6 +472,10 @@
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
               "unrealizedPnlPct": -0.0002600236942939407,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -1424,
+              "inclusivePnlPct": -0.0002600236942939407,
               "unit": "股",
               "priceDecimals": 2
             },
@@ -474,6 +489,10 @@
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
               "unrealizedPnlPct": -0.0002599117457984553,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -3771,
+              "inclusivePnlPct": -0.0002599117457984553,
               "unit": "股",
               "priceDecimals": 2
             }
@@ -502,6 +521,7 @@
           "initialCash": 1000000,
           "cash": 805148.05,
           "marketValue": 199800,
+          "dividendReceivable": 0,
           "equity": 1004948.05,
           "pnl": -51.95,
           "pnlPct": -0.000051691542288557216,
@@ -520,6 +540,10 @@
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
               "unrealizedPnlPct": -0.0002600236942939407,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -1424,
+              "inclusivePnlPct": -0.0002600236942939407,
               "unit": "股",
               "priceDecimals": 2
             },
@@ -533,6 +557,10 @@
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
               "unrealizedPnlPct": -0.0002599117457984553,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -3771,
+              "inclusivePnlPct": -0.0002599117457984553,
               "unit": "股",
               "priceDecimals": 2
             }
@@ -664,6 +692,7 @@
           "initialCash": 1000000,
           "cash": 805148.05,
           "marketValue": 199800,
+          "dividendReceivable": 0,
           "equity": 1004948.05,
           "pnl": -51.95,
           "pnlPct": -0.000051691542288557216,
@@ -682,6 +711,10 @@
               "marketValueCents": 5475000,
               "unrealizedPnlCents": -1424,
               "unrealizedPnlPct": -0.0002600236942939407,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -1424,
+              "inclusivePnlPct": -0.0002600236942939407,
               "unit": "股",
               "priceDecimals": 2
             },
@@ -695,6 +728,10 @@
               "marketValueCents": 14505000,
               "unrealizedPnlCents": -3771,
               "unrealizedPnlPct": -0.0002599117457984553,
+              "bookedDividendCents": 0,
+              "receivableDividendCents": 0,
+              "inclusivePnlCents": -3771,
+              "inclusivePnlPct": -0.0002599117457984553,
               "unit": "股",
               "priceDecimals": 2
             }

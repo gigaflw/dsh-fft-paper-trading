@@ -111,6 +111,18 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
     assert.equal(position.moneyMarket, undefined)
     assert.equal(account.cash, cashAfterBuy, 'the hint is display-only and never moves cash')
 
+    // The main column is inclusive: the red price-only move is completed by the
+    // payout the holder is owed, and the same receivable lifts display assets.
+    assert.equal(position.bookedDividendCents, 0)
+    assert.equal(position.receivableDividendCents, 343_485)
+    assert.equal(position.inclusivePnlCents, position.unrealizedPnlCents + 343_485)
+    assert.ok(position.inclusivePnlCents > position.unrealizedPnlCents, 'the payout must offset most of the price drop')
+    const costCents = position.marketValueCents - position.unrealizedPnlCents
+    assert.equal(position.inclusivePnlPct, position.inclusivePnlCents / costCents)
+    assert.equal(account.dividendReceivable, 3434.85)
+    assert.equal(Math.round(account.equity * 100), Math.round(cashAfterBuy * 100) + position.marketValueCents + 343_485)
+    assert.equal(Math.round(account.pnl * 100), Math.round(account.equity * 100) - 100_000_000)
+
     // A positive signal is remembered for the trade date; another poll costs nothing.
     await service.account()
     assert.equal(calls, 1)
@@ -125,6 +137,12 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
     const afterClose = await service.account()
     assert.equal(calls, 1, 'a resolved signal is not probed again')
     assert.equal(Math.round(afterClose.cash * 100), Math.round(cashAfterBuy * 100) + 343_485)
+    const settledPosition = afterClose.positions.find(item => item.symbol === '511010.SH')
+    assert.equal(settledPosition.bookedDividendCents, 343_485)
+    assert.equal(settledPosition.receivableDividendCents, 0, 'booked cash must not stay receivable as well')
+    assert.equal(settledPosition.inclusivePnlCents, position.inclusivePnlCents, 'the main number does not jump when cash arrives')
+    assert.equal(afterClose.dividendReceivable, 0)
+    assert.equal(Math.round(afterClose.equity * 100), Math.round(account.equity * 100), 'receivable converts to cash without changing total assets')
     ;({ events } = await new EventStore(eventsPath(home, 'default')).readAll())
     assert.equal(events.filter(event => event.type === 'cash.dividend').length, 1)
     assert.deepEqual(replay(events, 'default').issues, [])

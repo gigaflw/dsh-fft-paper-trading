@@ -210,7 +210,7 @@
               ? h('div', { className: 'pt-empty pt-book-empty' }, '无持仓 · 成交后自动显示')
               : h(Table, null,
                 h('thead', null, h('tr', null,
-                  ['代码', '名称', '数量', '可卖', '成本', '现价'].map(label => h('th', { key: label }, label)),
+                  ['代码', '名称', '数量', '可卖', '成本', '现价', '市值'].map(label => h('th', { key: label }, label)),
                   h('th', { key: '浮盈亏' }, h('span', { className: 'pt-pnl' },
                     h('span', { className: 'pt-pnl-value' }, '浮盈亏'),
                     h(HelpMark, { label: '浮盈亏计算方式', tip: FLOAT_PNL_TIP }))),
@@ -227,14 +227,13 @@
                   h('td', null, count(position.available)),
                   h('td', null, price(position.avgCost, position.priceDecimals)),
                   h('td', null, price(position.lastPrice, position.priceDecimals)),
-                  h('td', { className: tone(position.unrealizedPnlCents ?? 0) },
+                  h('td', null, marketValueText(position)),
+                  h('td', { className: tone(position.inclusivePnlCents ?? position.unrealizedPnlCents ?? 0) },
                     h('span', { className: 'pt-pnl' },
-                      h('span', { className: 'pt-pnl-value' }, cents(position.unrealizedPnlCents)),
-                      position.exDividend !== undefined && position.exDividend !== null
-                        ? h(HelpMark, { label: '分红除息说明', tip: exDividendTip(position.exDividend) })
-                        : position.moneyMarket === true
-                          ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
-                          : null)),
+                      h('span', { className: 'pt-pnl-value' }, cents(position.inclusivePnlCents ?? position.unrealizedPnlCents)),
+                      hasPnlDetail(position)
+                        ? h(HelpMark, { label: '含息浮盈亏说明', tip: pnlTip(position) })
+                        : null)),
                   h('td', null, h('button', {
                     className: 'pt-btn',
                     onClick: event => { event.stopPropagation(); onSell(position) },
@@ -390,7 +389,7 @@
       if (positions.length === 0) return h('div', { className: 'pt-empty' }, '无持仓 · 成交后自动显示，可在交易页下单')
       return h(Table, null,
         h('thead', null, h('tr', null,
-          ['代码', '名称', '数量', '可卖', '成本', '现价'].map(label => h('th', { key: label }, label)),
+          ['代码', '名称', '数量', '可卖', '成本', '现价', '市值'].map(label => h('th', { key: label }, label)),
           h('th', { key: '浮盈亏' }, h('span', { className: 'pt-pnl' },
             h('span', { className: 'pt-pnl-value' }, '浮盈亏'),
             h(HelpMark, { label: '浮盈亏计算方式', tip: FLOAT_PNL_TIP }))),
@@ -403,14 +402,13 @@
           h('td', null, count(position.available)),
           h('td', null, price(position.avgCost, position.priceDecimals)),
           h('td', null, price(position.lastPrice, position.priceDecimals)),
-          h('td', { className: tone(position.unrealizedPnlCents ?? 0) },
+          h('td', null, marketValueText(position)),
+          h('td', { className: tone(position.inclusivePnlCents ?? position.unrealizedPnlCents ?? 0) },
             h('span', { className: 'pt-pnl' },
-              h('span', { className: 'pt-pnl-value' }, cents(position.unrealizedPnlCents)),
-              position.exDividend !== undefined && position.exDividend !== null
-                ? h(HelpMark, { label: '分红除息说明', tip: exDividendTip(position.exDividend) })
-                : position.moneyMarket === true
-                  ? h(HelpMark, { label: '货币基金收益计算方式', tip: FUND_INCOME_TIP })
-                  : null)),
+              h('span', { className: 'pt-pnl-value' }, cents(position.inclusivePnlCents ?? position.unrealizedPnlCents)),
+              hasPnlDetail(position)
+                ? h(HelpMark, { label: '含息浮盈亏说明', tip: pnlTip(position) })
+                : null)),
           h('td', null, h('button', {
             className: 'pt-btn',
             onClick: () => onSell(position),

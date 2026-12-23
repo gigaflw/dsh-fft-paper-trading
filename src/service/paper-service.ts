@@ -275,7 +275,6 @@ export class PaperService {
     // today's close has been recorded, that is the second-to-last snapshot.
     const previous = [...state.dayEquity].reverse().find(point => point.date < date)
     if (previous === undefined) return state
-    const held = new Set(Object.values(state.positions).filter(position => position.qty > 0).map(position => position.symbol))
     const entitled = new Map<string, number>()
     for (const item of previous.positions ?? []) {
       if (item.qty <= 0) continue
@@ -308,7 +307,10 @@ export class PaperService {
         const perShare = signal === undefined ? 0 : distributionPerShare(signal, previous.closePrices?.[symbol] ?? 0)
         const amountCents = dividendCents(qty, perShare)
         if (perShare > 0 && amountCents > 0) {
-          if (held.has(symbol)) this.exDividendHints.set(symbol, { date, perShare, qty, amountCents })
+          // Keep the resolved payout even when all shares were sold today:
+          // the receivable belongs in total assets until it is booked, though
+          // only surviving positions render it on a row.
+          this.exDividendHints.set(symbol, { date, perShare, qty, amountCents })
           this.exDividendProbes.delete(symbol)
           // A fund entitled at the record-date close still gets paid even if
           // the shares were sold today, so booking follows the entitlement,

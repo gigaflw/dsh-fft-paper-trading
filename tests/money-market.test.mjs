@@ -114,7 +114,14 @@ test('money-market fund: growth is accrued before the close and the cursor advan
     })
     // 4200 shares × 100 × 0.00002778 = 11.6676 yuan → 1167 cents.
     assert.ok(Math.abs(account.cash - (cashAfterBuy + 11.67)) < 0.01, `${account.cash} vs ${cashAfterBuy}`)
-    assert.equal(account.positions.find(item => item.symbol === '511990.SH').qty, 4200)
+    const moneyMarketPosition = account.positions.find(item => item.symbol === '511990.SH')
+    assert.equal(moneyMarketPosition.qty, 4200)
+    // Accrued yield is a booked cash dividend, so it joins the inclusive figure
+    // once accrued; before booking it does not create a receivable asset.
+    assert.equal(moneyMarketPosition.bookedDividendCents, 1167)
+    assert.equal(moneyMarketPosition.receivableDividendCents, 0)
+    assert.equal(moneyMarketPosition.inclusivePnlCents, moneyMarketPosition.unrealizedPnlCents + 1167)
+    assert.equal(account.dividendReceivable, 0)
 
     const store = new EventStore(eventsPath(home, 'default'))
     const { events } = await store.readAll()

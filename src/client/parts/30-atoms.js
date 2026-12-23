@@ -402,17 +402,54 @@
       return h('div', { className: 'pt-table-wrap' }, h('table', { className: 'pt-table' }, children))
     }
 
-    const FLOAT_PNL_TIP = '浮盈亏 =（现价 − 成本价）× 数量。只算价差，不含现金分红、利息和基金收益；成本价已含买入费用。'
-    const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提，次日收盘后计入现金，不冲减持仓成本。该行浮盈亏仍只算价差，所以可能长期为负；实际收益看现金和复盘里的“分红/利息”。'
+    const FLOAT_PNL_TIP = '浮盈亏为含息口径：价差浮盈亏 + 已入账现金红利 + 应收现金红利。价差 =（现价 − 成本价）× 数量；成本价含买入费用。除息日价格下调由现金红利补回，不是亏损。'
+    const FUND_INCOME_TIP = '货币基金收益按复权单位净值增长逐日计提，次日收盘后计入现金；入账后体现在本列的已入账现金红利里，未入账前只算价差。'
+
+    /** One position's price-only P&L and the cash distributions that complete it. */
+    function inclusivePnl(position) {
+      const priceCents = isFiniteNumber(position.unrealizedPnlCents) ? position.unrealizedPnlCents : 0
+      const bookedCents = isFiniteNumber(position.bookedDividendCents) ? position.bookedDividendCents : 0
+      const receivableCents = isFiniteNumber(position.receivableDividendCents) ? position.receivableDividendCents : 0
+      const inclusiveCents = isFiniteNumber(position.inclusivePnlCents)
+        ? position.inclusivePnlCents
+        : priceCents + bookedCents + receivableCents
+      return { priceCents, bookedCents, receivableCents, inclusiveCents }
+    }
 
     /**
-     * Explain a distribution day's price step from the row's own numbers.
-     * The shares are the record-date holding: buying on the ex-date earns
-     * nothing, so today's quantity would overstate the payout.
+     * Detail bubble for a row whose number differs from pure price movement.
+     * The breakdown comes first; the last line names the column's actual
+     * (inclusive) convention so a red price move is not read as a loss.
      */
-    function exDividendTip(hint) {
-      return `${hint.date.slice(5)} 除息：每份约派 ${price(hint.perShare, 4)} 元，除息前持有的 ${count(hint.qty)} 份应收现金红利约 ${cents(hint.amountCents)} 元。`
-        + '除息日价格按分红下调，不是亏损；红利计入现金，持仓浮盈亏仍只算价差。'
+    function pnlTip(position) {
+      const { priceCents, bookedCents, receivableCents, inclusiveCents } = inclusivePnl(position)
+      const parts = [
+        `含息浮盈亏 = 价差浮盈亏 ${cents(priceCents)} + 已入账现金红利 ${cents(bookedCents)} + 应收现金红利 ${cents(receivableCents)} = ${cents(inclusiveCents)}。`,
+      ]
+      if (position.exDividend !== undefined && position.exDividend !== null) {
+        const hint = position.exDividend
+        parts.push(`${hint.date.slice(5)} 除息：每份约派 ${price(hint.perShare, 4)} 元，按除息前持有的 ${count(hint.qty)} 份计。价格下调是分红除权，不是亏损。`)
+      }
+      if (position.moneyMarket === true) parts.push(FUND_INCOME_TIP)
+      parts.push('列头沿用浮盈亏，实际为含息口径；尚未入账的应收现金红利只作展示，不计入可用现金。')
+      return parts.join('')
+    }
+
+    /** Ordinary positions need no row mark; only rows with distributions attached. */
+    function hasPnlDetail(position) {
+      return (position.exDividend !== undefined && position.exDividend !== null)
+        || position.moneyMarket === true
+        || (isFiniteNumber(position.bookedDividendCents) && position.bookedDividendCents !== 0)
+        || (isFiniteNumber(position.receivableDividendCents) && position.receivableDividendCents !== 0)
+    }
+
+    /** Quantity × last price in yuan; a missing quote shows a dash, not cost. */
+    function marketValueText(position) {
+      if (!isFiniteNumber(position.lastPrice)) return '—'
+      const value = isFiniteNumber(position.marketValueCents)
+        ? position.marketValueCents
+        : Math.round(position.qty * position.lastPrice * 100)
+      return cents(value)
     }
 
     /**

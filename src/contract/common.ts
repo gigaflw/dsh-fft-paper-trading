@@ -177,9 +177,18 @@ export interface PositionView {
   available: number
   avgCost: number
   lastPrice?: number
+  /** Market value in cents: quantity × last price (falls back to cost without a quote). */
   marketValueCents?: number
+  /** Floating P&L of the price move alone, in cents; buy fees are in cost. */
   unrealizedPnlCents?: number
   unrealizedPnlPct?: number
+  /** Cash dividends booked to cash during the current holding cycle, in cents. */
+  bookedDividendCents?: number
+  /** Confirmed cash dividends for today's ex-date that the ledger has not booked yet, in cents. */
+  receivableDividendCents?: number
+  /** Floating P&L including booked cash dividends and outstanding receivables, in cents. */
+  inclusivePnlCents?: number
+  inclusivePnlPct?: number
   /** Classified as a money-market fund; its yield accrues to cash, not cost. */
   moneyMarket?: boolean
   /** The fund went ex-dividend on this trade date; the price drop is the payout. */
@@ -206,6 +215,9 @@ export interface AccountView {
   initialCash: number
   cash: number
   marketValue: number
+  /** Confirmed cash dividends receivable but not yet booked, in yuan. Display asset only. */
+  dividendReceivable: number
+  /** Total assets in yuan: cash + market value + dividend receivable. */
   equity: number
   pnl: number
   pnlPct: number
