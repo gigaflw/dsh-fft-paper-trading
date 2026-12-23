@@ -57,6 +57,13 @@ export interface FuturesStore {
   markPrices(marks: readonly { symbol: string; last: number }[]): Promise<FuturesAccountState>
   backup(label: string): Promise<boolean>
   readLedger(): Promise<FuturesLedgerFile>
+  /** Parsed live events for read-only maintenance previews. */
+  readEvents(): Promise<FuturesLedgerEvent[]>
+  /**
+   * Atomically rebuild the event log under the repository write queue.
+   * The builder runs while writes are held; unchanged results skip the write.
+   */
+  rewriteEvents<T>(build: (events: FuturesLedgerEvent[]) => Promise<{ events: FuturesLedgerEvent[]; value: T; changed: boolean }> | { events: FuturesLedgerEvent[]; value: T; changed: boolean }): Promise<{ state: FuturesAccountState; value: T; backedUp: boolean; backupName?: string }>
   /** Snapshots on disk, newest first, with replay metadata. */
   snapshots(): Promise<LedgerSnapshot[]>
   /** Replace the live ledger with one snapshot; allowed while blocked. */
@@ -140,6 +147,45 @@ export class FuturesRepo extends LedgerRepoBase<FuturesAccountState, FuturesLedg
     }
     this.options.logger?.warn('paper-trading: futures ledger migrated v1 → v2')
     return result.state
+  }
+
+  async readEvents(): Promise<FuturesLedgerEvent[]> {
+    return this.enqueue(async () => {
+      await this.waitReady()
+      const { events } = await this.store.readAll()
+      const prepared = prepareFuturesLedger(events)
+      return prepared.issues.length > 0 ? events : prepared.events
+    })
+  }
+
+  async rewriteEvents<T>(
+    build: (events: FuturesLedgerEvent[]) => Promise<{ events: FuturesLedgerEvent[]; value: T; changed: boolean }> | { events: FuturesLedgerEvent[]; value: T; changed: boolean },
+  ): Promise<{ state: FuturesAccountState; value: T; backedUp: boolean; backupName?: string }> {
+    return this.enqueue(async () => {
+      await this.waitReady()
+      const state = await this.ensureLoaded()
+      if (state.blocked) throw new Error('账户已锁定，不能重写账本')
+      const { events } = await this.store.readAll()
+      const prepared = prepareFuturesLedger(events)
+      if (prepared.issues.length > 0) throw new Error(`账本事件不一致：${prepared.issues.join('; ')}`)
+      const built = await build(prepared.events)
+      if (!built.changed) return { state, value: built.value, backedUp: false }
+      for (let index = 0; index < built.events.length; index += 1) {
+        if (built.events[index].seq !== index + 1) throw new Error(`重写后事件序号不连续：位置 ${index} 是 ${built.events[index].seq}`)
+      }
+      const replayed = replayFutures(built.events, this.options.accountId)
+      if (replayed.issues.length > 0 || replayed.state.blocked) {
+        throw new Error(`重写后重放校验失败：${[...replayed.issues, replayed.state.blockedReason ?? ''].filter(Boolean).join('; ')}`)
+      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const backupName = `events-pre-restate-${stamp}.jsonl`
+      const saved = await this.store.backup(`${this.backups()}/${backupName}`)
+      if (!saved) throw new Error('重写前备份失败，已保留原账本')
+      await this.store.replace(built.events)
+      this.state = replayed.state
+      this.loading = Promise.resolve(replayed.state)
+      return { state: replayed.state, value: built.value, backedUp: true, backupName }
+    })
   }
 
   /** Refresh position marks for the views only; never writes the ledger. */

@@ -268,6 +268,13 @@ export type FuturesLedgerEvent =
   | { seq: number; id: string; ts: string; type: 'ledger.violation'; payload: { check: string; expected: string; actual: string } }
   | { seq: number; id: string; ts: string; type: 'ledger.repaired'; payload: { dropped: number; issues?: string[] } }
   | { seq: number; id: string; ts: string; type: 'ledger.migrated'; payload: { from: number; to: number } }
+  | {
+      seq: number
+      id: string
+      ts: string
+      type: 'fees.restated'
+      payload: { fills: number; feesBeforeCents: number; feesAfterCents: number; deltaCents: number }
+    }
 
 /** Codes the futures risk layer reports; the first block is futures-specific. */
 export type FuturesRiskCode =

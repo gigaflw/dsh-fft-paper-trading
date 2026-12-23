@@ -1,5 +1,6 @@
 import type { ParameterSchemaSpec, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { FuturesService } from '../service/futures-service.js'
+import type { FuturesFeeRestatementView } from '../service/futures-service.js'
 import type { PaperService } from '../service/paper-service.js'
 import type { ToolsLike } from './tools.js'
 import { defineJsonTool as defineTool } from './json-tools.js'
@@ -28,9 +29,9 @@ const outputSchema = {
 
 const parameters = {
   account: { type: 'string', description: '账户名或 id；缺省或 stock 为默认股票账户，futures 为默认期货账户' },
-  action: { type: 'string', description: '动作：list（列出快照）、restore（恢复快照）、backup（立即备份）' },
+  action: { type: 'string', description: '动作：list（列出快照）、restore（恢复快照）、backup（立即备份）、restate-fees（期货历史手续费重算，默认只预演）' },
   name: { type: 'string', description: 'restore 时的快照文件名，取自 list 结果的 name' },
-  confirm: { type: 'boolean', description: 'restore 时必须为 true' },
+  confirm: { type: 'boolean', description: 'restore 或 restate-fees 真正写入时必须为 true' },
 } as const satisfies ParameterSchemaSpec
 
 type ToolResult = { summary: string; data: any }
@@ -57,6 +58,42 @@ function snapshotLine(snapshot: Record<string, unknown>): string {
   const migrate = snapshot.migratable === true ? ' · 需迁移版本' : ''
   const stamp = String(snapshot.createdAt ?? '').replace('T', ' ').replace(/\..*$/, '')
   return `- ${String(snapshot.name)} · ${stamp} · v${String(snapshot.ledgerVersion)} · seq ${String(snapshot.lastSeq)} · 交易日 ${String(snapshot.tradeDate)} · 现金 ${number(snapshot.cash).toFixed(2)} · ${state}${migrate}`
+}
+
+function amountOf(cents: number): string {
+  return (cents / 100).toFixed(2)
+}
+
+function signedAmountOf(cents: number): string {
+  return `${cents >= 0 ? '+' : ''}${amountOf(cents)}`
+}
+
+function feeRestatementSummary(target: LedgerTarget, report: FuturesFeeRestatementView): string {
+  const lines = [
+    `账户「${target.accountName ?? target.accountId}」（${target.accountId}） · 期货历史手续费重算${report.applied ? '' : '预演（未写入）'}`,
+  ]
+  if (report.restatedCount > 0) {
+    lines.push(`重算成交 ${report.restatedCount} 笔 · 手续费合计 ${amountOf(report.feesBeforeCents)} → ${amountOf(report.feesAfterCents)} 元（${signedAmountOf(report.deltaCents)} 元）`)
+    lines.push(`现金 ${amountOf(report.before.cashCents)} → ${amountOf(report.after.cashCents)} 元 · 权益 ${amountOf(report.before.equityCents)} → ${amountOf(report.after.equityCents)} 元`)
+    const side = (fill: FuturesFeeRestatementView['fills'][number]): string => `${fill.side === 'long' ? '多' : '空'}${fill.offset === 'open' ? '开' : '平'}`
+    for (const fill of report.fills.slice(0, 40)) {
+      lines.push(`- ${fill.tradeDate} ${fill.symbol} ${side(fill)} ${fill.qty} 手 @${fill.price} · ${amountOf(fill.feesBeforeCents)} → ${amountOf(fill.feesAfterCents)} 元（${signedAmountOf(fill.deltaCents)}）`)
+    }
+    if (report.fills.length > 40) lines.push(`…另有 ${report.fills.length - 40} 笔未列出`)
+  } else {
+    lines.push('没有需要重算的历史成交')
+  }
+  for (const item of report.unresolved.slice(0, 10)) {
+    lines.push(`- 未处理 ${item.tradeDate} ${item.symbol}${item.fillId === undefined ? '' : ` ${item.fillId}`}：${item.reason}`)
+  }
+  if (report.unresolved.length > 10) lines.push(`…另有 ${report.unresolved.length - 10} 笔缺少历史参数`)
+  if (report.applied) {
+    if (report.backupName !== undefined) lines.push(`已重写账本；原账本备份：${report.backupName}`)
+    else lines.push('账本无需改动')
+  } else if (report.changed) {
+    lines.push(`确认写入：paper_ledger { account: "${target.accountId}", action: "restate-fees", confirm: true }`)
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -90,7 +127,7 @@ export function registerLedgerTools(
   tools.register(defineTool({
     ...base,
     name: 'paper_ledger',
-    description: '查看账本状态与可恢复快照并恢复（默认股票账户，可指定账户名/id 或 stock/futures，进程内生效，无需重启）；恢复前需账户未锁定。',
+    description: '查看账本状态、恢复快照或重算期货历史手续费（默认股票账户，可指定账户名/id 或 stock/futures；恢复与重算前需账户未锁定，恢复立即生效，重算默认只预演）。',
     async execute(args: unknown): Promise<ToolResult> {
       const input = (args ?? {}) as Record<string, unknown>
       try {
@@ -98,7 +135,15 @@ export function registerLedgerTools(
         const target = await services.resolve(reference)
         const account = target.service
         const futures = target.kind === 'futures'
-        const action = input.action === 'restore' || input.action === 'backup' ? input.action : 'list'
+        const action = input.action === 'restore' || input.action === 'backup' || input.action === 'restate-fees' ? input.action : 'list'
+        if (action === 'restate-fees') {
+          if (!futures) return fail(new Error('仅期货账户支持历史手续费重算'))
+          const report = await (account as FuturesService).restateFees(input.confirm === true)
+          return {
+            summary: feeRestatementSummary(target, report),
+            data: { account: target.kind, accountId: target.accountId, ...(target.accountName === undefined ? {} : { accountName: target.accountName }), report },
+          }
+        }
         if (action === 'restore') {
           const name = typeof input.name === 'string' ? input.name.trim() : ''
           if (name === '') return { summary: '失败：restore 需要 name（先用 action=list 查看快照）', data: { error: 'missing name' } }

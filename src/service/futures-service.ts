@@ -35,11 +35,19 @@ import type {
   FuturesDataResult,
   FuturesMarketDataPort,
   FuturesRawQuote,
+  FuturesRawSettle,
 } from '../data/futures-market-data-port.js'
 import type { TradingCalendarPort } from '../data/trading-calendar-port.js'
 import { todayTradeDate } from '../core/calendar.js'
 import { emptyState, normalizeFuturesSettings } from '../core/futures/ledger.js'
 import { cancelOrder, closeDay, depositCash, openAccount, openDay, resetAccount, submit, tick as engineTick, updateSettings as engineUpdateSettings, withdrawCash } from '../core/futures/engine.js'
+import { resolveSettleInput } from '../core/futures/fees.js'
+import {
+  isLegacyFeeSnapshot,
+  restateFuturesFees,
+  type FuturesFeeRestatementReport,
+  type RestateSettleRow,
+} from '../core/futures/restate.js'
 import { quantizePrice } from '../core/futures/money.js'
 import {
   daySessionsFor,
@@ -128,6 +136,11 @@ export interface FuturesServiceOptions {
   isLocked?: () => boolean
   /** Archived accounts are frozen as well; asked before `isLocked`. */
   isArchived?: () => boolean
+}
+
+export interface FuturesFeeRestatementView extends FuturesFeeRestatementReport {
+  applied: boolean
+  backupName?: string
 }
 
 interface ContractCache {
@@ -751,66 +764,18 @@ export class FuturesService {
     const tradeDaysToDeList = await this.tradeDaysToDeList(state.tradeDate, contract)
     const quote = quoteResult.quotes.get(symbol)
     // Some exchanges (e.g. RB on SHFE) publish `trading_fee = 0` plus an
-    // ad-valorem `trading_fee_rate`. Normalize the upstream unit to a decimal
-    // fraction here; the engine applies it to the actual fill's turnover. The
-    // per-lot field is only a current-price estimate for display and max-lot.
+    // ad-valorem `trading_fee_rate`. The shared resolver normalizes the
+    // upstream unit to a decimal fraction; the engine applies it to the actual
+    // fill's turnover. The per-lot field is only a current-price estimate for
+    // display and max-lot.
     const params = settleResult.settles.get(symbol)
-    let settle: SettleInput | undefined = params === undefined ? undefined : {
-      feePerLotCents: params.feePerLotCents,
-      closeTodayFeePerLotCents: params.closeTodayFeePerLotCents,
-      longMarginRate: params.longMarginRate,
-    }
-    const toFraction = (rate: number | undefined): number | undefined => {
-      if (contract === undefined) return undefined
-      if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return undefined
-      // The upstream rate unit differs by exchange: SHFE/INE publish per-mille
-      // (RB 0.1 = 0.1‰), DCE/GFEX per-10,000 (iron ore 1 = 1‱). Treating DCE
-      // as per-mille overcharged fees 10×. Values already in fraction form
-      // (<= 0.01) are used as-is.
-      const per = contract.exchange === 'SHFE' || contract.exchange === 'INE' ? 1000 : 10000
-      const fraction = rate > 0.01 ? rate / per : rate
-      // A real ad-valorem fee is well below 0.05% of notional (BC/LU publish
-      // 10, which would be 1% if read as a rate; INE offset_today_fee can be
-      // yuan/lot). Refuse implausible values instead of inventing a fee.
-      if (fraction > 0.0005) return undefined
-      return fraction
-    }
-    const toEstimate = (fraction: number | undefined): number | undefined => {
-      if (fraction === undefined || quote === undefined || contract === undefined) return undefined
-      return Math.max(1, Math.round(quote.last * contract.multiplier * 100 * fraction))
-    }
-    const rate = params?.rawFeeRate
-    if (settle !== undefined && (settle.feePerLotCents === undefined || settle.feePerLotCents === 0)) {
-      const fraction = toFraction(rate)
-      if (fraction !== undefined) {
-        const closeFraction = toFraction(params?.rawCloseTodayFeeRate)
-        const perLotCents = toEstimate(fraction)
-        const closePerLot = toEstimate(closeFraction)
-        settle = {
-          ...settle,
-          feePerLotCents: perLotCents ?? 0,
-          // For an ad-valorem contract the raw close-today column carries a
-          // rate, not a per-lot amount, so never let a stale per-lot number
-          // override the rate path.
-          closeTodayFeePerLotCents: closePerLot,
-          feeRate: fraction,
-          ...(closeFraction === undefined ? {} : { closeTodayFeeRate: closeFraction }),
-        }
-        if (perLotCents === undefined) {
-          warnings.push('该合约按成交额计费，手续费按成交额 × 费率计算')
-        } else {
-          warnings.push(closePerLot === undefined
-            ? `该合约按成交额计费，按 ${(perLotCents / 100).toFixed(2)} 元/手估算`
-            : `该合约按成交额计费，开仓约 ${(perLotCents / 100).toFixed(2)} 元/手、平今约 ${(closePerLot / 100).toFixed(2)} 元/手`)
-        }
-      } else if (typeof rate === 'number' && rate > 0) {
-        // The upstream value is not a usable rate (unit mismatch). Stay honest:
-        // use the configured fallback (0 by default) and explain why.
-        const fallback = state.settings.defaultFeePerLotCents
-        settle = { ...settle, feePerLotCents: fallback }
-        warnings.push(`该合约费率单位异常（上游 ${rate}），手续费${fallback > 0 ? `按 ${(fallback / 100).toFixed(2)} 元/手` : '暂按 0'}估算`)
-      }
-    }
+    const resolved = resolveSettleInput(params, {
+      ...(contract === undefined ? {} : { exchange: contract.exchange }),
+      ...(contract === undefined || quote === undefined ? {} : { estimate: { price: quote.last, multiplier: contract.multiplier } }),
+      fallbackFeePerLotCents: state.settings.defaultFeePerLotCents,
+    })
+    warnings.push(...resolved.warnings)
+    const settle = resolved.settle
     return {
       contract,
       quote,
@@ -916,6 +881,72 @@ export class FuturesService {
   /** Take one manual snapshot (the automatic one runs at most daily). */
   async backupLedger(): Promise<boolean> {
     return this.ledgerAdmin().backupLedger()
+  }
+
+  /**
+   * Recompute legacy zero-fee fills from the daily exchange parameters in
+   * force at each order's trade date.
+   *
+   * Without `confirm` this is a read-only preview. With it, the corrected
+   * event log replaces the live one under the repository write queue, after
+   * replay validation and a pre-restatement backup.
+   */
+  async restateFees(confirm = false): Promise<FuturesFeeRestatementView> {
+    if (confirm) this.assertUnlocked()
+    const state = await this.options.repo.current()
+    if (state.blocked) throw this.blocked(state)
+    if (!confirm) {
+      const events = await this.options.repo.readEvents()
+      const planned = await this.planFeeRestatement(events, state.lastSeq)
+      return { ...planned.report, applied: false }
+    }
+    const outcome = await this.options.repo.rewriteEvents(async (events) => {
+      // Fetching happens inside the write queue so no fill can land between
+      // planning and replacement.
+      const planned = await this.planFeeRestatement(events, events[events.length - 1]?.seq ?? 0)
+      return { events: planned.events, value: planned.report, changed: planned.report.changed }
+    })
+    return {
+      ...outcome.value,
+      applied: outcome.backedUp,
+      ...(outcome.backupName === undefined ? {} : { backupName: outcome.backupName }),
+    }
+  }
+
+  private async planFeeRestatement(events: readonly FuturesLedgerEvent[], throughSeq: number) {
+    const filledOrderIds = new Set<string>()
+    for (const event of events) {
+      if (event.seq > throughSeq) continue
+      if (event.type === 'order.filled') filledOrderIds.add(event.payload.orderId)
+      if (event.type === 'position.forced_liquidation') {
+        for (const order of event.payload.orders) filledOrderIds.add(order.id)
+      }
+    }
+    const needed = new Map<string, Set<string>>()
+    for (const event of events) {
+      if (event.seq > throughSeq || event.type !== 'order.submitted') continue
+      const order = event.payload.order
+      if (!filledOrderIds.has(order.id) || !isLegacyFeeSnapshot(order)) continue
+      const symbols = needed.get(order.tradeDate) ?? new Set<string>()
+      symbols.add(order.symbol)
+      needed.set(order.tradeDate, symbols)
+    }
+    const rows = new Map<string, RestateSettleRow>()
+    for (const [tradeDate, symbols] of [...needed].sort(([a], [b]) => a.localeCompare(b))) {
+      let result: FuturesDataResult<FuturesRawSettle[]>
+      try {
+        result = await this.options.data.settle([...symbols], tradeDate)
+      } catch {
+        continue
+      }
+      for (const row of result.value ?? []) {
+        rows.set(`${tradeDate}|${row.symbol}`, row)
+      }
+    }
+    return restateFuturesFees(events, this.accountId, (symbol, tradeDate) => rows.get(`${tradeDate}|${symbol}`), {
+      ts: this.ts(),
+      throughSeq,
+    })
   }
 
   // ---------------------------------------------------------------- writing --

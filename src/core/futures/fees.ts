@@ -16,8 +16,97 @@
  * @module @dsh-ft/dsh-fft-paper-trading/core/futures/fees
  */
 
-import type { FuturesOffset, FuturesSettings } from '../../futures-contract.js'
+import type { FuturesExchange, FuturesOffset, FuturesSettings } from '../../futures-contract.js'
 import type { FeeSource, SettleInput } from './types.js'
+
+/** Raw settlement parameters as the market-data port exposes them. */
+export interface RawSettleParams {
+  feePerLotCents?: number
+  closeTodayFeePerLotCents?: number
+  longMarginRate?: number
+  /** Upstream ad-valorem rate in its published exchange-specific unit. */
+  rawFeeRate?: number
+  /** Upstream close-today ad-valorem rate in the same unit as `rawFeeRate`. */
+  rawCloseTodayFeeRate?: number
+}
+
+export interface SettleResolutionOptions {
+  exchange?: FuturesExchange
+  /** Reference price used only for per-lot display estimates of ad-valorem fees. */
+  estimate?: { price: number; multiplier: number }
+  fallbackFeePerLotCents: number
+}
+
+/**
+ * Turn a raw daily settlement row into the engine's fee inputs.
+ *
+ * Fixed per-lot fees are already cents in the adapter. Ad-valorem values keep
+ * their raw upstream unit until here, where the exchange-specific unit is
+ * normalized to a decimal fraction. The same resolver serves live matching
+ * and historical restatement so both charge identical fees.
+ */
+export function resolveSettleInput(
+  params: RawSettleParams | undefined,
+  options: SettleResolutionOptions,
+): { settle?: SettleInput; warnings: string[] } {
+  if (params === undefined) return { warnings: [] }
+  let settle: SettleInput = {
+    feePerLotCents: params.feePerLotCents,
+    closeTodayFeePerLotCents: params.closeTodayFeePerLotCents,
+    longMarginRate: params.longMarginRate,
+  }
+  const warnings: string[] = []
+  if (settle.feePerLotCents !== undefined && settle.feePerLotCents !== 0) return { settle, warnings }
+  const toFraction = (rate: number | undefined): number | undefined => {
+    if (options.exchange === undefined) return undefined
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return undefined
+    // The upstream rate unit differs by exchange: SHFE/INE publish per-mille
+    // (RB 0.1 = 0.1‰, FU 0.01 = 0.01‰), DCE/GFEX per-10,000 (iron ore 1 = 1‱).
+    // Always divide by the published unit: small raw values such as 0.01 are
+    // still per-mille rates, not fractions.
+    const per = options.exchange === 'SHFE' || options.exchange === 'INE' ? 1000 : 10000
+    const fraction = rate / per
+    // A real ad-valorem fee is well below 0.05% of notional (BC/LU publish
+    // 10, which would be 1% if read as a rate; INE offset_today_fee can be
+    // yuan/lot). Refuse implausible values instead of inventing a fee.
+    if (fraction > 0.0005) return undefined
+    return fraction
+  }
+  const toEstimate = (fraction: number | undefined): number | undefined => {
+    if (fraction === undefined || options.estimate === undefined) return undefined
+    return Math.max(1, Math.round(options.estimate.price * options.estimate.multiplier * 100 * fraction))
+  }
+  const rate = params.rawFeeRate
+  const fraction = toFraction(rate)
+  if (fraction !== undefined) {
+    const closeFraction = toFraction(params.rawCloseTodayFeeRate)
+    const perLotCents = toEstimate(fraction)
+    const closePerLot = toEstimate(closeFraction)
+    settle = {
+      ...settle,
+      feePerLotCents: perLotCents ?? 0,
+      // For an ad-valorem contract the raw close-today column carries a rate,
+      // not a per-lot amount, so never let a stale per-lot number override it.
+      closeTodayFeePerLotCents: closePerLot,
+      feeRate: fraction,
+      ...(closeFraction === undefined ? {} : { closeTodayFeeRate: closeFraction }),
+    }
+    if (perLotCents === undefined) {
+      warnings.push('该合约按成交额计费，手续费按成交额 × 费率计算')
+    } else {
+      warnings.push(closePerLot === undefined
+        ? `该合约按成交额计费，按 ${(perLotCents / 100).toFixed(2)} 元/手估算`
+        : `该合约按成交额计费，开仓约 ${(perLotCents / 100).toFixed(2)} 元/手、平今约 ${(closePerLot / 100).toFixed(2)} 元/手`)
+    }
+  } else if (typeof rate === 'number' && rate > 0) {
+    // The upstream value is not a usable rate (unit mismatch). Stay honest:
+    // use the configured fallback (0 by default) and explain why.
+    const fallback = options.fallbackFeePerLotCents
+    settle = { ...settle, feePerLotCents: fallback }
+    warnings.push(`该合约费率单位异常（上游 ${rate}），手续费${fallback > 0 ? `按 ${(fallback / 100).toFixed(2)} 元/手` : '暂按 0'}估算`)
+  }
+  return { settle, warnings }
+}
 
 export interface FeeOptions {
   offset: FuturesOffset

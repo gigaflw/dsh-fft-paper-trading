@@ -248,6 +248,8 @@ export function applyEvent(state: FuturesAccountState, event: FuturesLedgerEvent
     }
     case 'ledger.repaired':
       break
+    case 'fees.restated':
+      break
   }
   state.lastSeq = Math.max(state.lastSeq, event.seq)
   return state
