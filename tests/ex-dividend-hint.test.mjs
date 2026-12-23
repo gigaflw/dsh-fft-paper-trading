@@ -335,6 +335,65 @@ test('ex-dividend hint: a fresh service next morning still books the payout the 
   }
 })
 
+test('ex-dividend hint: a missed payout is still found after a later close has become the newest snapshot', async () => {
+  const home = makeHome('ex-div-hint-second-last-close')
+  const data = makeData()
+  const now = { current: at('2026-12-21', '10:00') }
+  try {
+    const original = await holdBondEtfOverRecordDate(home, data, now)
+    const cashAfterBuy = (await original.account()).cash
+    const asked = []
+    data.exDividendHints = async (symbols, date) => {
+      asked.push({ symbols: [...symbols], date })
+      return { state: 'ok', signals: date === '2026-12-22' ? { '511010.SH': { factor: FACTOR } } : {} }
+    }
+
+    // The panel was not opened at all on 12-23. The scheduler still closed
+    // 12-23 (without the payout), so 12-22 is now the second-newest snapshot.
+    now.current = at('2026-12-23', '19:00')
+    data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
+    const restarted = makeService(home, data, now).service
+    const account = await restarted.account()
+    assert.equal(account.tradeDate, '2026-12-23')
+    assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
+    assert.equal(Math.round(account.cash * 100), Math.round(cashAfterBuy * 100) + 343_485)
+    assert.ok(asked.some(call => call.date === '2026-12-22'), 'older recent closes are re-checked too')
+    const position = account.positions.find(item => item.symbol === '511010.SH')
+    assert.equal(position.bookedDividendCents, 343_485)
+    assert.equal(position.inclusivePnlCents, position.unrealizedPnlCents + 343_485)
+    assert.equal(account.dividendReceivable, 0)
+    const { events } = await new EventStore(eventsPath(home, 'default')).readAll()
+    const dividends = events.filter(event => event.type === 'cash.dividend')
+    assert.equal(dividends.length, 1)
+    assert.equal(dividends[0].payload.date, '2026-12-22')
+    const rep = replay(events, 'default')
+    assert.deepEqual(rep.issues, [])
+    const closes = events.filter(event => event.type === 'day.closed' && event.payload.date === '2026-12-22')
+    assert.equal(closes.length, 2)
+    assert.equal(rep.state.dayEquity.find(point => point.date === '2026-12-22').equityCents, closes[0].payload.equityCents + 343_485)
+    // The later 12-23 close was recorded before the payout was booked; its
+    // corrected snapshot must carry the same cash so review and live assets agree.
+    const nextCloses = events.filter(event => event.type === 'day.closed' && event.payload.date === '2026-12-23')
+    assert.equal(nextCloses.length, 2)
+    assert.equal(nextCloses[1].payload.cashCents, nextCloses[0].payload.cashCents + 343_485)
+    assert.equal(nextCloses[1].payload.equityCents, nextCloses[0].payload.equityCents + 343_485)
+    const lastPoint = rep.state.dayEquity.at(-1)
+    assert.equal(lastPoint.date, '2026-12-23')
+    assert.equal(lastPoint.cashCents, nextCloses[1].payload.cashCents)
+    assert.equal(lastPoint.equityCents, nextCloses[1].payload.equityCents)
+    const review = await restarted.review('all')
+    assert.equal(review.equityCurve.at(-1).equity, lastPoint.equityCents / 100)
+    assert.equal(review.equityCurve.at(-1).cash, lastPoint.cashCents / 100)
+    // A further poll does not re-query reconciled dates or pay twice.
+    const checks = asked.length
+    await restarted.account()
+    assert.equal(asked.length, checks)
+    assert.equal((await new EventStore(eventsPath(home, 'default')).readAll()).events.filter(event => event.type === 'cash.dividend').length, 1)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('ex-dividend hint: empty accounts, money-market funds and stocks are never probed', async () => {
   const home = makeHome('ex-div-hint-scope')
   const data = makeData()

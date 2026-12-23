@@ -361,8 +361,10 @@ export function payDividends(
  * Some venues publish the ex-date adjustment factor only in the evening. The
  * close then recorded the day without the payout; when the factor arrives the
  * dividend is still owed. Append the normal `cash.dividend` events and replace
- * that day's snapshot with one whose cash and equity include them, so the
- * ledger, the account view and the review curve agree. Nothing is invented:
+ * every already-recorded snapshot from that date onward, lifting cash and
+ * equity by the payout. The money belonged to the ex-date, and later closes
+ * were written before it was booked, so they must carry the same cash too or
+ * the review curve would end below the live account. Nothing is invented:
  * callers pass only signals the data source has now resolved, and a date with
  * no snapshot (or no payable amount) leaves the ledger untouched.
  */
@@ -372,22 +374,22 @@ export function bookLateDividends(
   dividends: readonly DividendInput[],
   ts: string,
 ): EngineResult {
-  if (!state.dayEquity.some(point => point.date === date)) return { events: [], state }
+  const affected = state.dayEquity.filter(point => point.date >= date)
+  if (affected.length === 0) return { events: [], state }
   const paid = payDividends(state, date, dividends, ts)
   if (paid.events.length === 0) return paid
   const working = paid.state
   const events = [...paid.events]
-  const index = working.dayEquity.findIndex(point => point.date === date)
-  const previous = working.dayEquity[index]
-  if (previous === undefined) return paid
   const added = paid.events.reduce((sum, event) => sum + ((event.payload as { amountCents?: number }).amountCents ?? 0), 0)
-  const corrected: DayPoint = {
-    ...previous,
-    cashCents: previous.cashCents + added,
-    equityCents: previous.equityCents + added,
-    recordedAt: ts,
+  for (const previous of affected) {
+    const corrected: DayPoint = {
+      ...previous,
+      cashCents: previous.cashCents + added,
+      equityCents: previous.equityCents + added,
+      recordedAt: ts,
+    }
+    append(working, events, { type: 'day.closed', payload: corrected }, ts)
   }
-  append(working, events, { type: 'day.closed', payload: corrected }, ts)
   return { events, state: working }
 }
 

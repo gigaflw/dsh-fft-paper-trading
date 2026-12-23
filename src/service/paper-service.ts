@@ -79,6 +79,9 @@ function reasonText(reason: string | undefined, limit = 120): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`
 }
 
+/** How many already-closed trade dates a fresh service re-checks for missed fund payouts. */
+const CLOSED_PAYOUT_LOOKBACK = 5
+
 /** Whether this ETF payout was already booked for the trade date. */
 function hasFundDividend(state: AccountState, date: string, symbol: string): boolean {
   return state.income.some(record =>
@@ -120,8 +123,8 @@ export class PaperService {
   private readonly exDividendProbes = new Map<string, { nextTryAt: number; attempts: number }>()
   /** Payouts this date resolved, kept even if the close could not book them yet. */
   private readonly exDividendPayables = new Map<string, { symbol: string; qty: number; perShare: number; amountCents: number }>()
-  /** Latest already-rolled close whose payouts were checked for a late booking. */
-  private reconciledClosedDate = ''
+  /** Already-rolled closes whose recent payouts were checked for a late booking. */
+  private readonly reconciledClosedDates = new Set<string>()
   private closedReconcileRetryAt = 0
 
   private admin: LedgerAdmin<AccountState, AccountView> | undefined
@@ -347,58 +350,73 @@ export class PaperService {
   }
 
   /**
-   * Catch a payout missed by the last close when the panel first opens on the
-   * next trade date. The service may have been restarted since that close, so
-   * there is no in-memory signal to reuse; the already-published factor for
-   * that closed date is read once per fund still owed. A clean close (or one
-   * already repaired above) has a matching income record and costs no call.
+   * Catch payouts missed by recent closes when the panel opens on a later
+   * trade date. The service may have been restarted, or the user may first
+   * open it only after one more close has been recorded: checking only the
+   * newest snapshot would then skip the older ex-date entirely. Re-check the
+   * last few already-closed snapshots with no payout record yet, once each per
+   * service. Already-published factors are read only for funds still owed; a
+   * clean close has matching income records, so it costs no upstream call.
    */
   private async reconcileClosedFundPayouts(state: AccountState): Promise<AccountState> {
     const lookup = this.options.data.exDividendHints
     if (lookup === undefined) return state
-    const closed = state.dayEquity.at(-1)
-    if (closed === undefined || closed.date >= state.tradeDate) return state
-    if (this.reconciledClosedDate === closed.date) return state
     const nowMs = this.now().getTime()
     if (nowMs < this.closedReconcileRetryAt) return state
-    const previous = [...state.dayEquity].reverse().find(point => point.date < closed.date)
-    if (previous === undefined) {
-      this.reconciledClosedDate = closed.date
-      return state
-    }
-    const entitled = new Map<string, number>()
-    for (const item of previous.positions ?? []) {
-      if (item.qty <= 0 || hasFundDividend(state, closed.date, item.symbol)) continue
-      const parsed = tryParseSymbol(item.symbol)
-      if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
-      if (this.moneyMarketSymbols.has(item.symbol)) continue
-      entitled.set(item.symbol, item.qty)
-    }
-    if (entitled.size === 0) {
-      this.reconciledClosedDate = closed.date
-      return state
-    }
-    let result
-    try {
-      result = await lookup.call(this.options.data, [...entitled.keys()], closed.date)
-    } catch (error) {
-      this.closedReconcileRetryAt = nowMs + 60_000
-      this.options.logger?.warn(`paper-trading: closed-date distribution check failed for ${closed.date}: ${String(error)}`)
-      return state
-    }
-    const late: DividendInput[] = []
-    for (const [symbol, qty] of entitled) {
-      const signal = result.signals[symbol]
-      if (signal === undefined) continue
-      const perShare = distributionPerShare(signal, previous.closePrices?.[symbol] ?? 0)
-      if (perShare > 0 && dividendCents(qty, perShare) > 0) {
-        late.push({ symbol, qty, perShare, source: 'etf-adj-factor' })
+    const recent = state.dayEquity.filter(point => point.date < state.tradeDate).slice(-CLOSED_PAYOUT_LOOKBACK)
+    if (recent.length === 0) return state
+    let current = state
+    let failed = false
+    for (const closed of recent) {
+      if (this.reconciledClosedDates.has(closed.date)) continue
+      const previous = [...current.dayEquity].reverse().find(point => point.date < closed.date)
+      if (previous === undefined) {
+        this.reconciledClosedDates.add(closed.date)
+        continue
       }
+      const entitled = new Map<string, number>()
+      for (const item of previous.positions ?? []) {
+        if (item.qty <= 0 || hasFundDividend(current, closed.date, item.symbol)) continue
+        const parsed = tryParseSymbol(item.symbol)
+        if (!parsed.ok || parsed.symbol.kind !== 'fund') continue
+        if (this.moneyMarketSymbols.has(item.symbol)) continue
+        entitled.set(item.symbol, item.qty)
+      }
+      if (entitled.size === 0) {
+        this.reconciledClosedDates.add(closed.date)
+        continue
+      }
+      let result
+      try {
+        result = await lookup.call(this.options.data, [...entitled.keys()], closed.date)
+      } catch (error) {
+        failed = true
+        this.options.logger?.warn(`paper-trading: closed-date distribution check failed for ${closed.date}: ${String(error)}`)
+        continue
+      }
+      const late: DividendInput[] = []
+      for (const [symbol, qty] of entitled) {
+        const signal = result.signals[symbol]
+        if (signal === undefined) continue
+        const perShare = distributionPerShare(signal, previous.closePrices?.[symbol] ?? 0)
+        if (perShare > 0 && dividendCents(qty, perShare) > 0) {
+          late.push({ symbol, qty, perShare, source: 'etf-adj-factor' })
+        }
+      }
+      if (result.state === 'ok') this.reconciledClosedDates.add(closed.date)
+      else failed = true
+      if (late.length === 0) continue
+      const settled = await this.settleLateDividends(current, closed.date, late)
+      if (late.some(item => !hasFundDividend(settled, closed.date, item.symbol))) {
+        // The write did not land (for example the ledger was busy); retry later
+        // instead of remembering this date as complete.
+        this.reconciledClosedDates.delete(closed.date)
+        failed = true
+      }
+      current = settled
     }
-    if (result.state === 'ok') this.reconciledClosedDate = closed.date
-    else this.closedReconcileRetryAt = nowMs + 60_000
-    if (late.length === 0) return state
-    return await this.settleLateDividends(state, closed.date, late)
+    if (failed) this.closedReconcileRetryAt = nowMs + 60_000
+    return current
   }
 
   /**
