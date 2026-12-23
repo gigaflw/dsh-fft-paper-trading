@@ -394,7 +394,8 @@ test('settle: groups by exchange and converts yuan fees to cents', async () => {
     if (args.exchange === 'ZCE') {
       return available([{ ts_code: 'TA611.ZCE', trading_fee: 4.3, offset_today_fee: 0 }])
     }
-    return available([])
+    // DCE publishes other contracts but not the requested M2611.
+    return available([{ ts_code: 'I2611.DCE', trading_fee: 1, offset_today_fee: 1 }])
   })
   const data = new FtshareFuturesMarketData(service)
   const result = await data.settle(['RB2611.SHFE', 'TA611.CZCE', 'M2611.DCE'])
@@ -577,6 +578,68 @@ test('settle: an ad-valorem trading_fee_rate is surfaced for the service fallbac
   const result = await new FtshareFuturesMarketData(service).settle(['RB2611.SHFE'])
   assert.equal(result.state, 'ok')
   assert.equal(result.value[0].feeRate, 0.1)
+})
+
+test('settle: real futures_code rows resolve after walking back from an unpublished session', async () => {
+  freshHome()
+  const service = fake((tool, args) => {
+    assert.equal(tool, 'ft_v1_futures_fut_settle')
+    if (args.exchange !== 'DCE') return available([])
+    // Today's settlement table is still empty intraday; yesterday's is published.
+    if (args.trade_date !== 20261222) return available([])
+    return available([
+      {
+        exchange: 'DCE', futures_code: 'eb2701', trade_date: 20261222, settle: '8878',
+        long_margin_rate: '0.1', trading_fee: '1', offset_today_fee: '1', trading_fee_rate: '0',
+      },
+      {
+        exchange: 'DCE', futures_code: 'eb2702', trade_date: 20261222, settle: '8847',
+        long_margin_rate: '0.07', trading_fee: '1', offset_today_fee: '1', trading_fee_rate: '0',
+      },
+    ])
+  })
+  const data = new FtshareFuturesMarketData(service)
+  const result = await data.settle(['EB2701.DCE', 'EB2702.DCE'], '2026-12-23')
+
+  assert.equal(result.state, 'ok')
+  assert.equal(result.notice, undefined)
+  assert.equal(result.value.length, 2)
+  const eb1 = result.value.find(item => item.symbol === 'EB2701.DCE')
+  const eb2 = result.value.find(item => item.symbol === 'EB2702.DCE')
+  assert.equal(eb1.feePerLotCents, 100, 'yuan per lot is converted to cents')
+  assert.equal(eb1.closeTodayFeePerLotCents, 100)
+  assert.equal(eb1.longMarginRate, 0.1)
+  assert.equal(eb1.settle, 8878)
+  assert.equal(eb2.feePerLotCents, 100)
+  assert.equal(eb2.longMarginRate, 0.07)
+  assert.deepEqual(service.calls.map(call => call.args.trade_date), [20261223, 20261222])
+
+  // The resolved daily table is reused for the rest of the session.
+  const again = await data.settle(['EB2701.DCE', 'EB2702.DCE'], '2026-12-23')
+  assert.equal(again.value.length, 2)
+  assert.equal(service.calls.length, 2)
+})
+
+test('settle: real SHFE ad-valorem rows use the same lowercase code shape', async () => {
+  freshHome()
+  const service = fake(() => available([
+    {
+      exchange: 'SHFE', futures_code: 'rb2705', trade_date: 20261222, settle: '2942',
+      long_margin_rate: '0.07', trading_fee: '0', offset_today_fee: '0.05', trading_fee_rate: '0.1',
+    },
+  ]))
+  const data = new FtshareFuturesMarketData(service)
+  const result = await data.settle(['RB2705.SHFE'], '2026-12-23')
+
+  assert.equal(result.state, 'ok')
+  assert.equal(result.value.length, 1)
+  const rb = result.value[0]
+  assert.equal(rb.symbol, 'RB2705.SHFE')
+  assert.equal(rb.feePerLotCents, 0)
+  assert.equal(rb.closeTodayFeePerLotCents, undefined)
+  assert.equal(rb.feeRate, 0.1)
+  assert.equal(rb.closeTodayFeeRate, 0.05)
+  assert.equal(rb.longMarginRate, 0.07)
 })
 
 test('closes: minute rows with a bare code still resolve for the minute fallback', async () => {

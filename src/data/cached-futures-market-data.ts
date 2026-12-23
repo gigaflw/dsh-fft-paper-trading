@@ -113,6 +113,7 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
   private readonly limitsBySymbol = new Map<string, TableEntry<FuturesRawLimit>>()
   private readonly settleBySymbol = new Map<string, TableEntry<FuturesRawSettle>>()
   private tableDate = ''
+  private settleDate = ''
   /** Marker: the shared hub owns close fallback and final settlement prices. */
   readonly resolvesCloses = true
   readonly ownsMarketState = true
@@ -381,10 +382,15 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
     return this.cachedTable('limits', unique, this.limitsBySymbol, list => this.inner.limits(list))
   }
 
-  async settle(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawSettle[]>> {
+  async settle(symbols: readonly string[], tradeDate?: string): Promise<FuturesDataResult<FuturesRawSettle[]>> {
     const unique = uniqueSymbols(symbols)
     if (unique.length === 0) return { state: 'ok', value: [] }
-    return this.cachedTable('settle', unique, this.settleBySymbol, list => this.inner.settle(list))
+    const date = tradeDate ?? this.tradeDate()
+    if (date !== this.settleDate) {
+      this.settleDate = date
+      this.settleBySymbol.clear()
+    }
+    return this.cachedTable('settle', unique, this.settleBySymbol, list => this.inner.settle(list, date))
   }
 
   /** Per-contract daily cache shared by every account; missing/failure backs off for a minute. */

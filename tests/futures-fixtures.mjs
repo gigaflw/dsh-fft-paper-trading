@@ -47,6 +47,7 @@ export function makeFakeData() {
     fail: false,
     contractsCalls: 0,
     closeCalls: 0,
+    settleDates: [],
     contractList: [{ ...CONTRACT }],
     quoteMap: new Map([[SYMBOL, { ...QUOTE }]]),
     limitMap: new Map([[SYMBOL, { ...LIMIT }]]),
@@ -71,7 +72,8 @@ export function makeFakeData() {
       const rows = symbols.map(symbol => data.limitMap.get(symbol)).filter(Boolean).map(limit => ({ ...limit }))
       return { state: 'ok', value: rows }
     },
-    async settle(symbols) {
+    async settle(symbols, tradeDate) {
+      data.settleDates.push(tradeDate)
       if (data.fail) return { state: 'failed', notice: '行情不可用' }
       const rows = symbols.map(symbol => data.settleMap.get(symbol)).filter(Boolean).map(settle => ({ ...settle }))
       return { state: 'ok', value: rows }

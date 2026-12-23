@@ -54,6 +54,18 @@ test('F1: preview of one open lot reports positive margin, fees and risk', async
   }
 })
 
+test('settle lookup is anchored to the account trade date, not the request date', async () => {
+  const subject = setup('futures-settle-date')
+  try {
+    await subject.service.preview(draft())
+    await subject.service.place(draft(), 'settle-date-open')
+    assert.ok(subject.data.settleDates.length > 0)
+    assert.ok(subject.data.settleDates.every(date => date === DATE1), JSON.stringify(subject.data.settleDates))
+  } finally {
+    await close(subject)
+  }
+})
+
 test('F2: day-session open long/short and close both sides, prices tick-quantized', async () => {
   const subject = setup('futures-f2')
   try {

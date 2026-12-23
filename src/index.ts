@@ -206,7 +206,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     contracts: refresh => futuresMarket.contracts(refresh),
     quotes: symbols => futuresMarket.quotes(symbols),
     limits: symbols => futuresMarket.limits(symbols),
-    settle: symbols => futuresMarket.settle(symbols),
+    settle: (symbols, tradeDate) => futuresMarket.settle(symbols, tradeDate),
     closes: (symbols, date) => futuresMarket.closes(symbols, date),
   }
   const futuresCached = new CachedFuturesMarketData(futuresData, {

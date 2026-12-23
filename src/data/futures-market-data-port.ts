@@ -88,8 +88,13 @@ export interface FuturesMarketDataPort {
   quotes(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawQuote[]>>
   /** Up/down limits and the daily margin ratio. */
   limits(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawLimit[]>>
-  /** Settlement parameters: margins and per-lot fees. */
-  settle(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawSettle[]>>
+  /**
+   * Settlement parameters: margins and per-lot fees. `tradeDate` is the
+   * account's current trade date (`YYYY-MM-DD`); the latest session published
+   * on or before it is used, because the current day's table only appears
+   * after settlement.
+   */
+  settle(symbols: readonly string[], tradeDate?: string): Promise<FuturesDataResult<FuturesRawSettle[]>>
   /** Close price for the mark-to-market snapshot. */
   closes(symbols: readonly string[], date?: string): Promise<FuturesDataResult<FuturesRawClose[]>>
   /**

@@ -34,6 +34,7 @@ function makeMarket() {
     contractCalls: 0,
     limitCalls: 0,
     settleCalls: 0,
+    settleDates: [],
     closeCalls: 0,
     failQuotes: false,
     missing: new Set(),
@@ -58,8 +59,9 @@ function makeMarket() {
       market.limitCalls += 1
       return { state: 'ok', value: symbols.map(symbol => ({ symbol, upper: 999999, lower: 1, marginRate: 0.1, source: 'limit' })) }
     },
-    async settle(symbols) {
+    async settle(symbols, tradeDate) {
       market.settleCalls += 1
+      market.settleDates.push(tradeDate)
       return { state: 'ok', value: symbols.map(symbol => ({ symbol, feePerLotCents: 300, longMarginRate: 0.09 })) }
     },
     async closes(symbols, date) {
@@ -71,7 +73,7 @@ function makeMarket() {
     contracts: refresh => market.contractsFn(refresh),
     quotes: symbols => market.quotes(symbols),
     limits: symbols => market.limits(symbols),
-    settle: symbols => market.settle(symbols),
+    settle: (symbols, tradeDate) => market.settle(symbols, tradeDate),
     closes: (symbols, date) => market.closes(symbols, date),
   }
   return { market, port }
@@ -321,6 +323,21 @@ test('shared futures cache: opening and settlement prefetch use one shared batch
   assert.equal(closed.state, 'ok')
   assert.equal(closed.value.length, 2)
   assert.equal(market.closeCalls, 1, 'frozen closes need no second upstream call')
+})
+
+test('shared futures cache: settlement lookup forwards and separates trade dates', async () => {
+  const { market, port } = makeMarket()
+  let now = Date.parse('2026-12-23T06:00:00+08:00')
+  const cache = new CachedFuturesMarketData(port, { now: () => now, batchWindowMs: 1 })
+  assert.equal((await cache.settle([RB], '2026-12-23')).state, 'ok')
+  assert.equal((await cache.settle([RB], '2026-12-23')).state, 'ok')
+  assert.equal(market.settleCalls, 1, 'the same account trade date reuses the cached snapshot')
+  assert.deepEqual(market.settleDates, ['2026-12-23'])
+
+  // A new account trade date (night session / next day) must not inherit the old snapshot.
+  await cache.settle([RB], '2026-12-24')
+  assert.equal(market.settleCalls, 2)
+  assert.deepEqual(market.settleDates, ['2026-12-23', '2026-12-24'])
 })
 
 test('shared futures cache: failure backoff, missing retry window and expired success not tradable', async () => {

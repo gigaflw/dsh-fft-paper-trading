@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { todayTradeDate, tradeDateOf } from '../core/calendar.js'
+import { addDays, todayTradeDate, tradeDateOf } from '../core/calendar.js'
 import type { FuturesExchange } from '../futures-contract.js'
 import { resolveDshHome } from '../store/paths.js'
 import { writeFileAtomic } from '../store/atomic-file.js'
@@ -29,6 +29,12 @@ const SYMBOL_BATCH = 20
 /** Limit/settlement tables are fetched whole-exchange, 500 rows per page. */
 const TABLE_PAGE_SIZE = 500
 const TABLE_MAX_PAGES = 8
+/**
+ * How many calendar days back a settlement lookup may walk from its reference
+ * trade date. The current day's table is published after settlement, so an
+ * intraday request must use the latest completed session instead.
+ */
+const SETTLE_LOOKBACK_DAYS = 14
 
 /** Exchange codes; CFFEX is only tolerated as an input alias, never indexed. */
 type ExchangeCode = FuturesExchange | 'CFFEX'
@@ -521,9 +527,10 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     return { state: 'ok', value, notice }
   }
 
-  async settle(symbols: readonly string[]): Promise<FuturesDataResult<FuturesRawSettle[]>> {
+  async settle(symbols: readonly string[], tradeDate?: string): Promise<FuturesDataResult<FuturesRawSettle[]>> {
     const unique = uniqueSymbols(symbols)
     if (unique.length === 0) return { state: 'ok', value: [] }
+    const reference = isoDateOf(tradeDate) ?? todayTradeDate()
     const byExchange = new Map<ExchangeCode, string[]>()
     const unknown: string[] = []
     for (const symbol of unique) {
@@ -539,12 +546,20 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     const value = new Map<string, FuturesRawSettle>()
     const missing: string[] = [...unknown]
     for (const [exchange, group] of byExchange) {
-      const table = await this.fetchExchangeTable(SETTLE_TOOL, exchange)
+      const table = await this.fetchExchangeTable(SETTLE_TOOL, exchange, reference)
       if (table.state !== 'ok') return { state: table.state, notice: table.notice ?? '结算参数不可用', ...(table.noticeCode === undefined ? {} : { noticeCode: table.noticeCode }) }
       const rows = new Map<string, Record<string, unknown>>()
       for (const row of table.rows) {
-        const raw = pickString(row, ['ts_code', 'symbol', 'contract'])
-        if (raw !== undefined) rows.set(normalizeToMarket(raw), row)
+        const raw = pickString(row, ['ts_code', 'symbol', 'contract', 'futures_code'])
+        if (raw === undefined) continue
+        const normalized = normalizeToMarket(raw)
+        // The settlement table publishes bare lowercase codes (`eb2701`) plus
+        // a separate exchange field, unlike the suffixed rows other tables use.
+        const rowExchange = exchangeOfValue(row.exchange) ?? exchange
+        const symbol = normalized.includes('.') || !isIndexedExchange(rowExchange)
+          ? normalized
+          : `${normalized}.${rowExchange}`
+        rows.set(symbol, row)
       }
       for (const symbol of group) {
         const row = rows.get(symbol)
@@ -795,16 +810,15 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     }
   }
 
-  private async fetchExchangeTable(tool: string, exchange: ExchangeCode): Promise<TableRows> {
-    const today = todayTradeDate()
-    const cacheKey = `${tool}:${exchange}:${today}`
+  private async fetchExchangeTable(tool: string, exchange: ExchangeCode, date: string = todayTradeDate()): Promise<TableRows> {
+    const cacheKey = `${tool}:${exchange}:${date}`
     const cached = this.tableCache.get(cacheKey)
     if (cached !== undefined) return { state: 'ok', rows: cached }
     const failed = this.tableFailures.get(cacheKey)
     if (failed !== undefined && Date.now() - failed.at < 60_000) return failed.result
     const pending = this.tableInflight.get(cacheKey)
     if (pending !== undefined) return pending
-    const promise = this.loadExchangeTable(tool, exchange, cacheKey).then(result => {
+    const promise = this.loadExchangeTable(tool, exchange, cacheKey, date).then(result => {
       if (result.state === 'ok') this.tableFailures.delete(cacheKey)
       else this.tableFailures.set(cacheKey, { at: Date.now(), result })
       return result
@@ -815,23 +829,34 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
     return promise
   }
 
-  private async loadExchangeTable(tool: string, exchange: ExchangeCode, cacheKey: string): Promise<TableRows> {
-    const today = todayTradeDate()
-    const tradeDate = Number(today.replaceAll('-', ''))
-    const rows: Record<string, unknown>[] = []
-    for (let page = 1; page <= TABLE_MAX_PAGES; page += 1) {
-      const outcome = await this.call(tool, {
-        exchange: EXCHANGE_TABLE_SUFFIX[exchange],
-        trade_date: tradeDate,
-        page,
-        page_size: TABLE_PAGE_SIZE,
-      })
-      if (outcome.state !== 'ok') return { state: outcome.state, rows: [], notice: outcome.notice, ...(outcome.noticeCode === undefined ? {} : { noticeCode: outcome.noticeCode }) }
-      rows.push(...outcome.rows)
-      if (outcome.rows.length < TABLE_PAGE_SIZE) break
+  private async loadExchangeTable(tool: string, exchange: ExchangeCode, cacheKey: string, date: string): Promise<TableRows> {
+    // Limits are published for the current session; settlement parameters are
+    // daily snapshots published after the close, so walk back to the latest
+    // session that actually has rows.
+    const candidates = tool === SETTLE_TOOL
+      ? Array.from({ length: SETTLE_LOOKBACK_DAYS + 1 }, (_, offset) => addDays(date, -offset))
+      : [date]
+    for (const candidate of candidates) {
+      const tradeDate = Number(candidate.replaceAll('-', ''))
+      const rows: Record<string, unknown>[] = []
+      for (let page = 1; page <= TABLE_MAX_PAGES; page += 1) {
+        const outcome = await this.call(tool, {
+          exchange: EXCHANGE_TABLE_SUFFIX[exchange],
+          trade_date: tradeDate,
+          page,
+          page_size: TABLE_PAGE_SIZE,
+        })
+        if (outcome.state !== 'ok') return { state: outcome.state, rows: [], notice: outcome.notice, ...(outcome.noticeCode === undefined ? {} : { noticeCode: outcome.noticeCode }) }
+        rows.push(...outcome.rows)
+        if (outcome.rows.length < TABLE_PAGE_SIZE) break
+      }
+      if (tool !== SETTLE_TOOL || rows.length > 0) {
+        this.tableCache.set(cacheKey, rows)
+        return { state: 'ok', rows }
+      }
     }
-    this.tableCache.set(cacheKey, rows)
-    return { state: 'ok', rows }
+    this.tableCache.set(cacheKey, [])
+    return { state: 'ok', rows: [] }
   }
 
   private klineArgs(symbol: string, date?: string): Record<string, unknown> {

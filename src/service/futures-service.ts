@@ -587,8 +587,8 @@ export class FuturesService {
     return { state: result.state, limits, notice: result.notice, ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) }
   }
 
-  private async fetchSettleMap(symbols: readonly string[]): Promise<{ state: string; settles: Map<string, SettleParams>; notice?: string; noticeCode?: string }> {
-    const result = await this.callBatched(symbols, batch => this.options.data.settle(batch))
+  private async fetchSettleMap(symbols: readonly string[], tradeDate: string): Promise<{ state: string; settles: Map<string, SettleParams>; notice?: string; noticeCode?: string }> {
+    const result = await this.callBatched(symbols, batch => this.options.data.settle(batch, tradeDate))
     const settles = new Map<string, SettleParams>()
     for (const row of result.value ?? []) {
       if (row.symbol === undefined) continue
@@ -738,7 +738,7 @@ export class FuturesService {
     const [quoteResult, limitResult, settleResult] = await Promise.all([
       this.fetchQuoteMap(fetchSymbols),
       this.fetchLimitMap(fetchSymbols),
-      this.fetchSettleMap(fetchSymbols),
+      this.fetchSettleMap(fetchSymbols, state.tradeDate),
     ])
     const sources = [
       { result: quoteResult, fallback: '行情暂不可用' },
