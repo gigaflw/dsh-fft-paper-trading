@@ -142,6 +142,9 @@
       return { text, bytes: new TextEncoder().encode(text).length, maxBytes: 100000, updatedAt: ts() }
     }
     if (accountRef === undefined || accountRef === '' || accountRef === 'default') return undefined
+    // The futures fixtures below are still single-account; the real client now
+    // stamps `futures` on every futures/* call, so let those reach them.
+    if (accountRef === 'futures' && endpoint.startsWith('futures/')) return undefined
     const row = multiRow(accountRef)
     if (row === undefined) return { __error: { code: 'ACCOUNT_NOT_FOUND', message: `没有名为「${accountRef}」的账户` } }
     if (endpoint === 'account/get' || endpoint === 'account/init') {
@@ -356,7 +359,7 @@
       futuresState.orders = [order]
       futuresState.trades = [{ id: 't-1', orderId: order.id, symbol: draft.symbol, side: draft.side, offset: draft.offset, price: 3200, qty: draft.qty, multiplier: 10, amountCents: 3200000, feesCents: 500, ts: ts(), tradeDate: '2026-10-22' }]
       if (draft.offset === 'open') {
-        futuresState.positions = [{ symbol: draft.symbol, name: futuresContract.name, side: draft.side, qty: draft.qty, todayQty: draft.qty, avgPrice: 3200, lastPrice: 3200, multiplier: 10, marginCents: 320000, marginRate: 0.1, unrealizedPnlCents: 0, unrealizedPnlPct: 0, deListDate: '2026-11-15' }]
+        futuresState.positions = [{ symbol: draft.symbol, name: futuresContract.name, side: draft.side, qty: draft.qty, todayQty: draft.qty, avgPrice: 3200, lastPrice: 3200, multiplier: 10, marketValueCents: 3200000, marginCents: 320000, marginRate: 0.1, unrealizedPnlCents: 0, unrealizedPnlPct: 0, deListDate: '2026-11-15' }]
         futuresState.account = { ...futuresState.account, cash: 996500, margin: 320000, equity: 1000000, riskRatio: 0.32, positions: futuresState.positions }
       } else {
         futuresState.positions = []
@@ -1852,7 +1855,224 @@
       enter(input)
       await e2e.wait(() => (document.querySelector('.pt-main')?.innerText ?? '').includes('CU2611'), 4000)
       await new Promise(done => setTimeout(done, 600))
-      result.results = [...document.querySelectorAll('.pt-ticket-card > div:nth-child(2) button')].map(button => button.innerText).join('|')
+      result.results = [...document.querySelectorAll('.pt-contract-option')].map(button => button.innerText).join('|')
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-auto') {
+      const trade = [...document.querySelectorAll('.pt-tab')].find(item => item.innerText === '交易')
+      if (trade) e2e.click(trade)
+      await new Promise(done => setTimeout(done, 300))
+      const findInput = () => document.querySelector('input[placeholder^="合约代码"]')
+      const input = findInput()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      // Clicking the empty field alone opens the menu and loads the contract index.
+      e2e.click(input)
+      result.openedOnClick = await e2e.wait(() => document.querySelector('.pt-contract-menu') && document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000) === true
+      const queries = []
+      window.__fake.on('futures/contracts', (payload) => {
+        queries.push(payload.query ?? '')
+        if (payload.query === '螺纹') return { state: 'ok', contracts: [futuresContract] }
+        return { state: 'ok', contracts: [futuresContract, futuresContract2] }
+      })
+      // Typing searches after the debounce; no Search click or Enter is sent.
+      e2e.setInput(input, '螺纹')
+      result.autoFiltered = await e2e.wait(() => {
+        const options = [...document.querySelectorAll('.pt-contract-option')]
+        return options.length === 1 && options[0].innerText.includes('螺纹钢2611') ? options[0].innerText : null
+      }, 4000)
+      result.autoQuerySent = queries.includes('螺纹')
+      // Clicking outside closes the popup without clearing the selected contract.
+      e2e.click(document.querySelector('.pt-title'))
+      await new Promise(done => setTimeout(done, 150))
+      result.closedOutside = document.querySelector('.pt-contract-menu') === null
+      // Re-clicking the field reopens it; Escape closes it again.
+      e2e.click(input)
+      result.reopened = await e2e.wait(() => document.querySelector('.pt-contract-menu') && document.querySelectorAll('.pt-contract-option').length >= 1 ? true : null, 4000) === true
+      // Escape still closes the menu when focus has left the input.
+      input.blur()
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 100))
+      result.closedEscape = document.querySelector('.pt-contract-menu') === null
+      // Reopen, clear the query, move highlight with arrows and pick RB with Enter.
+      e2e.click(input)
+      await new Promise(done => setTimeout(done, 120))
+      e2e.setInput(input, '')
+      await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000)
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      await new Promise(done => setTimeout(done, 50))
+      result.keyboardSecond = document.querySelector('.pt-contract-option[data-highlight="true"]')?.innerText ?? ''
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(done => setTimeout(done, 200))
+      result.selectedRail = e2e.text('.pt-futures-rail').replace(/\n/g, ' ')
+      result.closedOnSelect = document.querySelector('.pt-contract-menu') === null
+      result.queryCleared = findInput()?.value === ''
+      result.focusAfterSelect = document.activeElement === findInput()
+      // Restore RB as the selected contract for the following scenarios.
+      e2e.click(findInput())
+      await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000)
+      const rbOption = [...document.querySelectorAll('.pt-contract-option')].find(option => option.innerText.includes('RB2611.SHFE'))
+      if (rbOption) e2e.click(rbOption)
+      await new Promise(done => setTimeout(done, 150))
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-debounce-close') {
+      const input = document.querySelector('input[placeholder^="合约代码"]')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      const calls = []
+      window.__fake.on('futures/contracts', async (payload) => {
+        calls.push(payload.query ?? '')
+        await new Promise(done => setTimeout(done, 30))
+        return { state: 'ok', contracts: [futuresContract, futuresContract2] }
+      })
+      e2e.click(input)
+      await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000)
+      // Escape during the debounce window must cancel the timer, not let it reopen the menu.
+      e2e.setInput(input, '螺纹')
+      await new Promise(done => setTimeout(done, 40))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 450))
+      result.closedAfterDebounceEsc = document.querySelector('.pt-contract-menu') === null
+      result.escQueryCancelled = !calls.includes('螺纹') && document.querySelector('input[placeholder^="合约代码"]').value === '螺纹'
+      // Clicking outside during the debounce window does the same.
+      e2e.click(input)
+      await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 1 ? true : null, 4000)
+      e2e.setInput(input, 'CU')
+      await new Promise(done => setTimeout(done, 40))
+      e2e.click(document.querySelector('.pt-title'))
+      await new Promise(done => setTimeout(done, 450))
+      result.closedAfterDebounceOutside = document.querySelector('.pt-contract-menu') === null
+      result.outsideQueryCancelled = !calls.includes('CU')
+      // Leave the picker clean for the next scenario.
+      e2e.setInput(input, '')
+      await new Promise(done => setTimeout(done, 40))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-debounce-race') {
+      const input = document.querySelector('input[placeholder^="合约代码"]')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      const calls = []
+      window.__fake.on('futures/contracts', async (payload) => {
+        calls.push(payload.query ?? '')
+        if ((payload.query ?? '') === '') {
+          // Old full-list request returns during the debounce window with CU first.
+          await new Promise(done => setTimeout(done, 120))
+          return { state: 'ok', contracts: [futuresContract2, futuresContract] }
+        }
+        if (payload.query === '螺纹') {
+          await new Promise(done => setTimeout(done, 20))
+          return { state: 'ok', contracts: [futuresContract] }
+        }
+        return { state: 'ok', contracts: [] }
+      })
+      e2e.click(input)
+      await new Promise(done => setTimeout(done, 30))
+      e2e.setInput(input, '螺纹')
+      await new Promise(done => setTimeout(done, 140))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await e2e.wait(() => {
+        const options = [...document.querySelectorAll('.pt-contract-option')]
+        return options.length === 1 && options[0].innerText.includes('RB2611.SHFE') ? true : null
+      }, 4000)
+      await new Promise(done => setTimeout(done, 250))
+      result.options = [...document.querySelectorAll('.pt-contract-option')].map(option => option.innerText).join('|')
+      result.calls = calls.join(',')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise(done => setTimeout(done, 150))
+      result.selectedRail = e2e.text('.pt-futures-rail').replace(/\n/g, ' ')
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-retry') {
+      const input = document.querySelector('input[placeholder^="合约代码"]')
+      e2e.setInput(input, '')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      let attempts = 0
+      window.__fake.on('futures/contracts', async () => {
+        attempts += 1
+        if (attempts === 1) return { __error: { code: 'INTERNAL', message: '模拟合约索引失败' } }
+        return { state: 'ok', contracts: [futuresContract, futuresContract2] }
+      })
+      e2e.click(input)
+      const errorNode = await e2e.wait(() => document.querySelector('.pt-contract-menu-error')?.innerText.includes('模拟合约索引失败') ? document.querySelector('.pt-contract-menu-error') : null, 4000)
+      result.inlineError = errorNode !== null
+      result.noFalseEmpty = !(document.querySelector('.pt-contract-menu')?.innerText ?? '').includes('没有匹配的合约')
+      result.globalBanner = document.querySelector('.pt-inner .pt-error')?.innerText ?? null
+      result.firstAttempts = attempts
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      // Reopening after an error retries instead of staying failed.
+      e2e.click(input)
+      result.retried = await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000) === true
+      result.attempts = attempts
+      result.errorCleared = document.querySelector('.pt-contract-menu-error') === null
+      const rbOption = [...document.querySelectorAll('.pt-contract-option')].find(option => option.innerText.includes('RB2611.SHFE'))
+      if (rbOption) e2e.click(rbOption)
+      await new Promise(done => setTimeout(done, 150))
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-long') {
+      const input = document.querySelector('input[placeholder^="合约代码"]')
+      e2e.setInput(input, '长列表')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      const many = Array.from({ length: 20 }, (_, index) => ({
+        symbol: `RB${2610 + index}.SHFE`, name: `螺纹钢${2610 + index}`, product: 'rb', exchange: 'SHFE', multiplier: 10, tickSize: 1,
+      }))
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: many }))
+      e2e.click(input)
+      await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 20 ? true : null, 4000)
+      for (let index = 0; index < 15; index += 1) {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+        await new Promise(done => setTimeout(done, 20))
+      }
+      const menu = document.querySelector('.pt-contract-menu')
+      const active = document.querySelector('.pt-contract-option[data-highlight="true"]')
+      const menuRect = menu.getBoundingClientRect()
+      const activeRect = active.getBoundingClientRect()
+      result.scrollTop = menu.scrollTop
+      result.activeText = active.innerText
+      result.activeVisible = activeRect.top >= menuRect.top - 1 && activeRect.bottom <= menuRect.bottom + 1
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 80))
+      window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
+      return result
+    }
+    if (name === 'futures-search-empty-notice') {
+      const input = document.querySelector('input[placeholder^="合约代码"]')
+      e2e.setInput(input, '不可用')
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      let attempts = 0
+      window.__fake.on('futures/contracts', async () => {
+        attempts += 1
+        if (attempts === 1) return { state: 'stale', contracts: [], notice: '合约索引不可用：期货行情暂不可用' }
+        return { state: 'ok', contracts: [futuresContract, futuresContract2] }
+      })
+      e2e.click(input)
+      await e2e.wait(() => (document.querySelector('.pt-contract-menu')?.innerText ?? '').includes('合约索引不可用') ? true : null, 4000)
+      const firstMenuText = document.querySelector('.pt-contract-menu')?.innerText ?? ''
+      result.noticeShown = firstMenuText.includes('合约索引不可用')
+      result.noContradiction = !firstMenuText.includes('没有匹配的合约')
+      result.firstAttempts = attempts
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await new Promise(done => setTimeout(done, 60))
+      // Reopening an unavailable index retries rather than sticking on an empty notice.
+      e2e.click(input)
+      result.retried = await e2e.wait(() => document.querySelectorAll('.pt-contract-option').length >= 2 ? true : null, 4000) === true
+      result.attempts = attempts
+      const rbOption = [...document.querySelectorAll('.pt-contract-option')].find(option => option.innerText.includes('RB2611.SHFE'))
+      if (rbOption) e2e.click(rbOption)
+      await new Promise(done => setTimeout(done, 150))
       window.__fake.on('futures/contracts', () => ({ state: 'ok', contracts: [futuresContract, futuresContract2] }))
       return result
     }
@@ -2023,7 +2243,8 @@
       return result
     }
     if (name === 'futures-switch') {
-      const switchButton = e2e.byText('期货')[0]
+      const switchButton = [...document.querySelectorAll('.pt-seg[aria-label="账户"] button')]
+        .find(button => button.textContent.trim() === '期货')
       if (!switchButton) throw new Error('account switch missing')
       e2e.click(switchButton)
       await e2e.wait(() => document.querySelector('.pt-workspace-futures'))
@@ -2085,6 +2306,8 @@
         const book = e2e.text('.pt-trade-book')
         return book.includes('RB2611.SHFE') ? book.replace(/\n/g, ' ') : null
       }, 5000)
+      result.bookName = e2e.text('.pt-trade-book').includes('螺纹钢2611')
+      result.bookValue = e2e.text('.pt-trade-book').includes('32,000.00')
       result.calls = window.__calls.slice(-10)
       return result
     }
@@ -2092,6 +2315,7 @@
       const tab = [...document.querySelectorAll('.pt-tab')].find(item => item.innerText.startsWith('持仓'))
       e2e.click(tab)
       await e2e.wait(() => (document.querySelector('.pt-main')?.innerText ?? '').includes('到期日'), 4000)
+      result.positionText = e2e.text('.pt-main')
       const close = await e2e.wait(() => [...document.querySelectorAll('.pt-main button')].find(button => button.innerText === '平仓') ?? null, 4000)
       result.found = Boolean(close)
       if (close) close.click()

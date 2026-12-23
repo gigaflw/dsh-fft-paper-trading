@@ -287,6 +287,8 @@ test('views: account, preview and review agree with the ledger', () => {
   assert.equal(account.pnl, -3)
   assert.equal(account.riskRatio, 320_000 / 99_999_700)
   assert.equal(account.positions.length, 1)
+  assert.equal(account.positions[0].name, '螺纹钢2611')
+  assert.equal(account.positions[0].marketValueCents, 3_200_000)
   assert.equal(account.positions[0].unrealizedPnlCents, 0)
 
   const preview = previewOrder({

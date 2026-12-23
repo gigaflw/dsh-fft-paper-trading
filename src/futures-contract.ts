@@ -105,6 +105,8 @@ export interface FuturesPositionView {
   avgPrice: number
   lastPrice?: number
   multiplier: number
+  /** Mark-to-market notional in cents: lastPrice × multiplier × qty. */
+  marketValueCents?: number
   marginCents: number
   marginRate?: number
   unrealizedPnlCents?: number

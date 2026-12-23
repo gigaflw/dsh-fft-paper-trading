@@ -64,6 +64,7 @@ export function toPositionView(position: FuturesPosition): FuturesPositionView {
     avgPrice: position.avgPrice,
     lastPrice: position.lastPrice,
     multiplier: position.multiplier,
+    ...(isPositive(position.lastPrice) ? { marketValueCents: amountCents(position.lastPrice, position.multiplier, position.qty) } : {}),
     marginCents: position.marginCents,
     marginRate: position.marginRate,
     unrealizedPnlCents: unrealized,

@@ -33,10 +33,6 @@
       const [cashFlow, setCashFlow] = useState([])
       const submitting = useRef(false)
       const placeKey = useRef({ key: '', id: '' })
-      const [searchQuery, setSearchQuery] = useState('')
-      const [searching, setSearching] = useState(false)
-      const [contracts, setContracts] = useState(null)
-      const [contractNotice, setContractNotice] = useState('')
       const [contract, setContract] = useState(null)
       const [quote, setQuote] = useState(null)
       const [quoteNotice, setQuoteNotice] = useState('')
@@ -45,7 +41,6 @@
       const quoteRef = useRef(null)
       const lastTicketRefresh = useRef(0)
       const quoteSeq = useRef(0)
-      const contractSeq = useRef(0)
       const [preview, setPreview] = useState(null)
       const [previewState, setPreviewState] = useState('idle')
       const [previewError, setPreviewError] = useState('')
@@ -184,28 +179,8 @@
 
       useVisiblePolling(poll)
 
-      const searchContracts = useCallback(async (refresh = false) => {
-        const seq = ++contractSeq.current
-        setSearching(true)
-        try {
-          const payload = { limit: 20 }
-          if (searchQuery.trim() !== '') payload.query = searchQuery.trim()
-          if (refresh) payload.refresh = true
-          const result = await request('futures/contracts', payload)
-          if (!alive.current || seq !== contractSeq.current) return
-          setContracts(result.contracts ?? [])
-          setContractNotice(result.notice ?? '')
-          clearError('search')
-        } catch (cause) {
-          if (alive.current && seq === contractSeq.current) reportError('search', cause)
-        } finally {
-          if (alive.current && seq === contractSeq.current) setSearching(false)
-        }
-      }, [searchQuery, clearError, request])
-
       const selectContract = useCallback(next => {
         setContract(next)
-        setContracts(null)
         setQuote(null)
         setQuoteNotice('')
         setPreview(null)
@@ -556,7 +531,7 @@
       }))
       const tabBody = tab === 'trade'
         ? h(FuturesTradeTab, {
-          account, searchQuery, setSearchQuery, searchContracts, searching, contracts, contractNotice,
+          account, request, clearError,
           contract, selectContract, form, setForm, quote: displayQuote, quoteNotice,
           preview, previewState, previewError, previewHint,
           busy, onSubmit: doSubmit,
@@ -689,9 +664,337 @@
       )
     }
 
+    /**
+     * Searchable contract combobox: results open on focus and update while
+     * typing. Clicking outside, pressing Escape or picking a contract closes
+     * it; the last chosen contract stays in the ticket above the form.
+     */
+    function FuturesContractPicker({ request, accountId, contract, onSelect, clearError }) {
+      const [searchQuery, setSearchQuery] = useState('')
+      const [open, setOpen] = useState(false)
+      const [searching, setSearching] = useState(false)
+      const [debouncing, setDebouncing] = useState(false)
+      const [contracts, setContracts] = useState(null)
+      const [contractNotice, setContractNotice] = useState('')
+      const [loadError, setLoadError] = useState('')
+      const [active, setActive] = useState(-1)
+      const rootRef = useRef(null)
+      const inputRef = useRef(null)
+      const menuRef = useRef(null)
+      const alive = useRef(true)
+      const searchSeq = useRef(0)
+      const requesting = useRef(false)
+      const skipFocusOpen = useRef(false)
+      const timer = useRef(null)
+      const listId = useRef(`pt-futures-contracts-${Math.random().toString(36).slice(2, 8)}`)
+
+      const cancelPending = useCallback(() => {
+        if (timer.current !== null) {
+          clearTimeout(timer.current)
+          timer.current = null
+        }
+      }, [])
+
+      /** One close path for outside press, Escape, Tab and selection. */
+      const closeMenu = useCallback(() => {
+        cancelPending()
+        searchSeq.current += 1
+        requesting.current = false
+        setOpen(false)
+        setSearching(false)
+        setDebouncing(false)
+        setActive(-1)
+      }, [cancelPending])
+
+      useEffect(() => {
+        alive.current = true
+        return () => {
+          alive.current = false
+          cancelPending()
+          searchSeq.current += 1
+        }
+      }, [cancelPending])
+
+      // A different account closes the menu and drops the old query. The
+      // chosen contract is market-level and stays in the ticket as before.
+      const previousAccount = useRef(accountId)
+      useEffect(() => {
+        if (previousAccount.current === accountId) return
+        previousAccount.current = accountId
+        closeMenu()
+        setSearchQuery('')
+        setContracts(null)
+        setContractNotice('')
+        setLoadError('')
+      }, [accountId, closeMenu])
+
+      const search = useCallback(async (text, refresh = false) => {
+        const seq = ++searchSeq.current
+        requesting.current = true
+        setOpen(true)
+        setSearching(true)
+        setDebouncing(false)
+        setLoadError('')
+        try {
+          const payload = { limit: 30 }
+          if (text.trim() !== '') payload.query = text.trim()
+          if (refresh) payload.refresh = true
+          const result = await request('futures/contracts', payload)
+          if (!alive.current || seq !== searchSeq.current) return
+          const rows = result.contracts ?? []
+          setContracts(rows)
+          setContractNotice(result.notice ?? '')
+          setActive(rows.length > 0 ? 0 : -1)
+          clearError('search')
+        } catch (cause) {
+          if (!alive.current || seq !== searchSeq.current) return
+          setContracts([])
+          setContractNotice('')
+          setActive(-1)
+          setLoadError(errorOf(cause).text)
+        } finally {
+          if (alive.current && seq === searchSeq.current) {
+            requesting.current = false
+            setSearching(false)
+          }
+        }
+      }, [request, clearError])
+
+      const scheduleSearch = useCallback(text => {
+        cancelPending()
+        timer.current = setTimeout(() => {
+          timer.current = null
+          setDebouncing(false)
+          void search(text, false)
+        }, 220)
+      }, [cancelPending, search])
+
+      const openMenu = useCallback(() => {
+        // Programmatically restoring focus after a selection must not pop the
+        // menu back open; the next user focus/click will.
+        if (skipFocusOpen.current) {
+          skipFocusOpen.current = false
+          return
+        }
+        setOpen(true)
+        setActive(current => {
+          if (current >= 0) return current
+          return contracts !== null && contracts.length > 0 ? 0 : -1
+        })
+        const emptyNotice = contracts !== null && contracts.length === 0 && contractNotice !== ''
+        if ((contracts === null || loadError !== '' || emptyNotice) && !searching && !requesting.current && !debouncing) void search(searchQuery, false)
+      }, [contracts, contractNotice, loadError, searching, debouncing, search, searchQuery])
+
+      const choose = useCallback(item => {
+        closeMenu()
+        setSearchQuery('')
+        setContracts(null)
+        setContractNotice('')
+        setLoadError('')
+        onSelect(item)
+        if (inputRef.current !== null && (typeof document === 'undefined' || document.activeElement !== inputRef.current)) {
+          skipFocusOpen.current = true
+          inputRef.current.focus()
+          setTimeout(() => { skipFocusOpen.current = false }, 0)
+        }
+      }, [closeMenu, onSelect])
+
+      const clearQuery = useCallback(() => {
+        cancelPending()
+        setSearchQuery('')
+        setContracts(null)
+        setActive(-1)
+        void search('', false)
+        if (inputRef.current !== null) inputRef.current.focus()
+      }, [cancelPending, search])
+
+      // Capture-phase outside press: closes even if the clicked control stops
+      // propagation. Clicks on the scrollbar or inside the menu stay open.
+      useEffect(() => {
+        if (!open || typeof document === 'undefined') return undefined
+        const onOutside = event => {
+          if (rootRef.current !== null && !rootRef.current.contains(event.target)) {
+            closeMenu()
+          }
+        }
+        document.addEventListener('pointerdown', onOutside, true)
+        document.addEventListener('mousedown', onOutside, true)
+        return () => {
+          document.removeEventListener('pointerdown', onOutside, true)
+          document.removeEventListener('mousedown', onOutside, true)
+        }
+      }, [open, closeMenu])
+
+      // Keep the highlighted option visible while moving through long results.
+      useEffect(() => {
+        if (!open || active < 0) return
+        const menu = menuRef.current
+        if (menu === null) return
+        const item = document.getElementById(`${listId.current}-${active}`)
+        if (item === null) return
+        const menuRect = menu.getBoundingClientRect()
+        const itemRect = item.getBoundingClientRect()
+        if (itemRect.top < menuRect.top) menu.scrollTop -= menuRect.top - itemRect.top
+        else if (itemRect.bottom > menuRect.bottom) menu.scrollTop += itemRect.bottom - menuRect.bottom
+      }, [active, open, contracts])
+
+      const onKeyDown = useCallback(event => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          if (!open) {
+            openMenu()
+            return
+          }
+          if (contracts !== null && contracts.length > 0) {
+            setActive(index => index < 0 ? 0 : Math.min(index + 1, contracts.length - 1))
+          }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          if (open && contracts !== null && contracts.length > 0) {
+            setActive(index => Math.max(0, index <= 0 ? 0 : index - 1))
+          }
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          cancelPending()
+          if (!open) {
+            openMenu()
+            return
+          }
+          if (contracts !== null && contracts.length > 0 && active >= 0 && active < contracts.length) {
+            choose(contracts[active])
+            return
+          }
+          // Enter with no loaded result starts (or restarts) the search for the
+          // current text even when an older query is still in flight.
+          if (!requesting.current && !searching) void search(searchQuery, false)
+        } else if (event.key === 'Escape' && open) {
+          event.preventDefault()
+          event.stopPropagation()
+          closeMenu()
+        } else if (event.key === 'Tab' && open) {
+          // Tabbing away leaves the menu; focus moves on naturally.
+          closeMenu()
+        }
+      }, [open, openMenu, contracts, active, cancelPending, choose, searching, search, searchQuery, closeMenu])
+
+      // Keyboard stays alive while the menu is open even if a click on the
+      // button row, menu padding or scrollbar moved focus away from the input.
+      useEffect(() => {
+        if (!open || typeof document === 'undefined') return undefined
+        const onDocumentKey = event => {
+          if (event.target === inputRef.current) return
+          if (event.key === 'Escape') {
+            onKeyDown(event)
+            return
+          }
+          if (event.target && typeof event.target.closest === 'function' && event.target.closest('button') !== null) return
+          onKeyDown(event)
+        }
+        document.addEventListener('keydown', onDocumentKey, true)
+        return () => document.removeEventListener('keydown', onDocumentKey, true)
+      }, [open, onKeyDown])
+
+      const activeId = open && contracts !== null && contracts.length > 0 && active >= 0 && active < contracts.length
+        ? `${listId.current}-${active}`
+        : undefined
+
+      return h('div', { className: 'pt-contract-picker', ref: rootRef },
+        h('div', { className: 'pt-contract-search-row' },
+          h('div', { className: 'pt-contract-search-box' },
+            h('input', {
+              ref: inputRef,
+              className: 'pt-input pt-contract-search-input',
+              value: searchQuery,
+              placeholder: '合约代码/品种/中文名，例如 rb2611',
+              role: 'combobox',
+              'aria-label': '搜索合约',
+              'aria-expanded': open ? 'true' : 'false',
+              'aria-controls': listId.current,
+              'aria-autocomplete': 'list',
+              'aria-activedescendant': activeId,
+              autoComplete: 'off',
+              onChange: event => {
+                const value = event.target.value
+                // Invalidate any in-flight search immediately so its late
+                // response cannot populate results for the new text.
+                cancelPending()
+                searchSeq.current += 1
+                requesting.current = false
+                setSearching(false)
+                setDebouncing(true)
+                setContracts(null)
+                setContractNotice('')
+                setLoadError('')
+                setSearchQuery(value)
+                setOpen(true)
+                setActive(-1)
+                scheduleSearch(value)
+              },
+              onFocus: openMenu,
+              onClick: openMenu,
+              onKeyDown,
+            }),
+            searchQuery !== ''
+              ? h('button', {
+                type: 'button', className: 'pt-contract-clear', 'aria-label': '清空搜索', title: '清空搜索',
+                onMouseDown: event => event.preventDefault(),
+                onClick: clearQuery,
+              }, '×')
+              : null,
+          ),
+          h('button', {
+            type: 'button', className: 'pt-btn', disabled: searching,
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => {
+              cancelPending()
+              void search(searchQuery, false)
+            },
+          }, searching ? '搜索中…' : '搜索'),
+          h('button', {
+            type: 'button', className: 'pt-btn', disabled: searching, title: '重新拉取合约列表',
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => {
+              cancelPending()
+              void search(searchQuery, true)
+            },
+          }, '刷新合约'),
+        ),
+        open
+          ? h('div', { className: 'pt-contract-menu', id: listId.current, ref: menuRef, role: 'listbox', 'aria-label': '合约列表' },
+            contractNotice !== ''
+              ? h('div', { className: 'pt-note pt-contract-menu-note' }, contractNotice)
+              : null,
+            loadError !== ''
+              ? h('div', { className: 'pt-contract-menu-empty pt-contract-menu-error', role: 'alert' }, loadError)
+              : contracts === null
+                ? h('div', { className: 'pt-contract-menu-empty' }, searching || debouncing ? '加载合约…' : '输入代码、品种或中文名搜索合约')
+                : contracts.length === 0
+                  ? h('div', { className: 'pt-contract-menu-empty' }, searching || debouncing ? '加载合约…' : contractNotice !== '' ? '暂无可搜索的合约，请检查数据源后重试' : '没有匹配的合约')
+                  : contracts.map((item, index) => h('button', {
+                  type: 'button',
+                  key: item.symbol,
+                  id: `${listId.current}-${index}`,
+                  role: 'option',
+                  'aria-selected': index === active ? 'true' : 'false',
+                  className: 'pt-contract-option',
+                  'data-active': contract !== null && contract.symbol === item.symbol ? 'true' : undefined,
+                  'data-highlight': index === active ? 'true' : undefined,
+                  onMouseEnter: () => setActive(index),
+                  onMouseDown: event => event.preventDefault(),
+                  onClick: () => choose(item),
+                },
+                h('span', { className: 'pt-contract-option-name' }, futuresContractLabel(item.name, item.symbol)),
+                h('span', { className: 'pt-contract-option-code' }, item.symbol),
+                h('span', { className: 'pt-contract-option-meta' }, [item.exchange, item.product].filter(Boolean).join(' · ')),
+                )),
+              )
+          : null,
+      )
+    }
+
     /** Futures ticket: search picks the contract, direction is open/close × long/short. */
     function FuturesTradeTab({
-      account, searchQuery, setSearchQuery, searchContracts, searching, contracts, contractNotice,
+      account, request, clearError,
       contract, selectContract, form, setForm, quote, quoteNotice, preview, previewState, previewError, previewHint,
       busy, onSubmit, submitReason, submitHard, receipt, positions, pending, onCancel, onClose,
     }) {
@@ -701,30 +1004,13 @@
         : previewState === 'loading' ? '计算中…' : previewError !== '' ? previewError : '计算中…'
       return h('div', { className: 'pt-trade' },
         h('div', { className: 'pt-card pt-ticket-card' },
-          h('div', { className: 'pt-row' },
-            h('input', {
-              className: 'pt-input', style: { flex: 1, minWidth: 180 }, value: searchQuery,
-              placeholder: '合约代码/品种/中文名，例如 rb2611',
-              onChange: event => setSearchQuery(event.target.value),
-              onKeyDown: event => { if (event.key === 'Enter') void searchContracts() },
-            }),
-            h('button', { className: 'pt-btn', onClick: () => searchContracts(), disabled: searching }, searching ? '搜索中…' : '搜索'),
-            h('button', { className: 'pt-btn', onClick: () => searchContracts(true), disabled: searching, title: '重新拉取合约列表' }, '刷新合约'),
-          ),
-          contracts !== null && contracts.length > 0 && contractNotice !== ''
-            ? h('div', { className: 'pt-note' }, contractNotice)
-            : null,
-          contracts === null
-            ? h('div', { className: 'pt-note' }, contract !== null ? `已选 ${contract.symbol} ${contract.name ?? ''}` : '输入代码搜索合约')
-            : contracts.length === 0
-              ? h('div', { className: 'pt-empty' }, contractNotice || '没有匹配的合约')
-              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8, maxHeight: 150, overflow: 'auto' } },
-                contracts.map(item => h('button', {
-                  key: item.symbol, className: 'pt-btn', 'data-active': contract !== null && contract.symbol === item.symbol,
-                  style: { textAlign: 'left' },
-                  onClick: () => selectContract(item),
-                }, `${item.symbol} ${item.name ?? ''}`)),
-              ),
+          h(FuturesContractPicker, {
+            request,
+            accountId: account.accountId,
+            contract,
+            onSelect: selectContract,
+            clearError,
+          }),
           h('div', { className: 'pt-ticket' },
             h('div', { className: 'pt-ticket-form' },
               h(Field, { label: '合约', span: true },
@@ -811,6 +1097,28 @@
       )
     }
 
+    function futuresMarketValueText(position) {
+      if (isFiniteNumber(position.marketValueCents)) return cents(position.marketValueCents)
+      // Tolerate an older service payload that only carries the mark inputs.
+      if (isFiniteNumber(position.lastPrice) && position.lastPrice > 0 && isFiniteNumber(position.multiplier) && isFiniteNumber(position.qty)) {
+        return cents(Math.round(position.lastPrice * position.multiplier * position.qty * 100))
+      }
+      return '—'
+    }
+
+    function futuresContractLabel(name, symbol) {
+      return typeof name === 'string' && name.trim() !== '' ? name : symbol
+    }
+
+    /** Contract cell: Chinese name first, symbol underneath (symbol alone if unnamed). */
+    function FuturesContractCell({ symbol, name }) {
+      const label = futuresContractLabel(name, symbol)
+      return h('td', { title: label === symbol ? symbol : `${label} ${symbol}` },
+        h('div', { className: 'pt-contract-name' }, label),
+        label === symbol ? null : h('div', { className: 'pt-contract-code' }, symbol),
+      )
+    }
+
     /** Persistent holdings/orders book under the futures ticket. */
     function FuturesBook({ positions, pending, book, setBook, busy, onCancel, onClose }) {
       const showPositions = book === 'positions'
@@ -828,16 +1136,17 @@
               ? h('div', { className: 'pt-empty pt-book-empty' }, '无持仓 · 成交后自动显示')
               : h(Table, null,
                 h('thead', null, h('tr', null,
-                  ['合约', '方向', '手数', '今仓', '均价', '最新价', '浮盈亏'].map(label => h('th', { key: label }, label)),
+                  ['合约', '方向', '手数', '今仓', '均价', '最新价', '市值', '浮盈亏'].map(label => h('th', { key: label }, label)),
                   h('th', null, '操作'),
                 )),
                 h('tbody', null, positions.map(position => h('tr', { key: `${position.symbol}-${position.side}` },
-                  h('td', null, position.symbol),
+                  h(FuturesContractCell, { symbol: position.symbol, name: position.name }),
                   h('td', null, FUTURES_SIDE_TEXT[position.side] ?? position.side),
                   h('td', null, count(position.qty)),
                   h('td', null, count(position.todayQty)),
                   h('td', null, money(position.avgPrice)),
                   h('td', null, money(position.lastPrice)),
+                  h('td', null, futuresMarketValueText(position)),
                   h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
                   h('td', null, h('button', {
                     className: 'pt-btn', onClick: () => onClose(position), disabled: !(position.qty > 0),
@@ -892,16 +1201,17 @@
       if (positions.length === 0) return h('div', { className: 'pt-empty' }, '无持仓 · 开仓成交后自动显示')
       return h(Table, null,
         h('thead', null, h('tr', null,
-          ['合约', '方向', '手数', '今仓', '均价', '最新价', '浮盈亏', '保证金', '到期日'].map(label => h('th', { key: label }, label)),
+          ['合约', '方向', '手数', '今仓', '均价', '最新价', '市值', '浮盈亏', '保证金', '到期日'].map(label => h('th', { key: label }, label)),
           h('th', null, '操作'),
         )),
         h('tbody', null, positions.map(position => h('tr', { key: `${position.symbol}-${position.side}` },
-          h('td', null, position.symbol),
+          h(FuturesContractCell, { symbol: position.symbol, name: position.name }),
           h('td', null, FUTURES_SIDE_TEXT[position.side] ?? position.side),
           h('td', null, count(position.qty)),
           h('td', null, count(position.todayQty)),
           h('td', null, money(position.avgPrice)),
           h('td', null, money(position.lastPrice)),
+          h('td', null, futuresMarketValueText(position)),
           h('td', { className: tone(position.unrealizedPnlCents ?? 0) }, cents(position.unrealizedPnlCents)),
           h('td', null, cents(position.marginCents)),
           h('td', null, position.deListDate ?? '—'),
