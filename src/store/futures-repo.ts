@@ -15,8 +15,9 @@ import { applyEvent, verify } from '../core/futures/ledger.js'
 import { quantizePrice } from '../core/futures/money.js'
 import { prepareFuturesLedger, replayFutures } from '../core/futures/replay.js'
 import type { FuturesAccountState, FuturesLedgerEvent } from '../core/futures/types.js'
+import { readEventsFile } from './event-store.js'
 import { LedgerRepoBase, type LedgerPlane, type LedgerRepoOptions } from './ledger-repo-base.js'
-import { writeSnapshot } from './snapshots.js'
+import { snapshotPath, writeSnapshot, type SnapshotFile } from './snapshots.js'
 import type { LedgerSnapshot } from './port.js'
 
 export interface FuturesRepoOptions {
@@ -79,6 +80,27 @@ function futuresLedgerVersionOf(events: readonly FuturesLedgerEvent[]): number {
   return FUTURES_LEDGER_VERSION
 }
 
+/**
+ * Candidate v1 → v2 ledger: bump the genesis version and append an audit
+ * marker. Returns `undefined` for every other version, leaving compatibility
+ * decisions to the normal replay path.
+ */
+function migrateV1ToV2(events: readonly FuturesLedgerEvent[]): FuturesLedgerEvent[] | undefined {
+  if (futuresLedgerVersionOf(events) !== 1) return undefined
+  const next = events.map(event => event.type === 'account.opened'
+    ? { ...event, payload: { ...event.payload, ledgerVersion: 2 } }
+    : event)
+  const seq = (events[events.length - 1]?.seq ?? 0) + 1
+  const marker: FuturesLedgerEvent = {
+    seq,
+    id: `evt-${seq}`,
+    ts: new Date().toISOString(),
+    type: 'ledger.migrated',
+    payload: { from: 1, to: 2 },
+  }
+  return [...next, marker]
+}
+
 /** How the futures plane folds its event log; storage mechanics are shared. */
 const FUTURES_PLANE: LedgerPlane<FuturesAccountState, FuturesLedgerEvent> = {
   label: 'paper-trading: futures',
@@ -119,20 +141,8 @@ export class FuturesRepo extends LedgerRepoBase<FuturesAccountState, FuturesLedg
    * reason. The pre-migration snapshot is written before the replacement.
    */
   protected override async tryMigrate(events: FuturesLedgerEvent[]): Promise<FuturesAccountState | undefined> {
-    const from = futuresLedgerVersionOf(events)
-    if (from !== 1) return undefined
-    const next = events.map(event => event.type === 'account.opened'
-      ? { ...event, payload: { ...event.payload, ledgerVersion: 2 } }
-      : event)
-    const seq = (events[events.length - 1]?.seq ?? 0) + 1
-    const marker: FuturesLedgerEvent = {
-      seq,
-      id: `evt-${seq}`,
-      ts: new Date().toISOString(),
-      type: 'ledger.migrated',
-      payload: { from: 1, to: 2 },
-    }
-    const candidate = [...next, marker]
+    const candidate = migrateV1ToV2(events)
+    if (candidate === undefined) return undefined
     const result = replayFutures(candidate, this.options.accountId)
     if (result.issues.length > 0 || result.state.blocked) {
       this.options.logger?.warn(`paper-trading: futures migration failed validation: ${[...result.issues, result.state.blockedReason ?? ''].join('; ')}`)
@@ -185,6 +195,94 @@ export class FuturesRepo extends LedgerRepoBase<FuturesAccountState, FuturesLedg
       this.state = replayed.state
       this.loading = Promise.resolve(replayed.state)
       return { state: replayed.state, value: built.value, backedUp: true, backupName }
+    })
+  }
+
+  /**
+   * Snapshot inspection for the futures plane: a v1 snapshot is migratable,
+   * and its reported cash/trade date come from the migrated replay so the
+   * panel can show what restoring it would yield.
+   */
+  protected override async inspectSnapshot(file: SnapshotFile): Promise<LedgerSnapshot> {
+    const base = {
+      name: file.name,
+      createdAt: new Date(file.mtimeMs).toISOString(),
+      bytes: file.bytes,
+    }
+    try {
+      const { events, skipped } = await readEventsFile<FuturesLedgerEvent>(file.path)
+      const prepared = prepareFuturesLedger(events)
+      const source = prepared.issues.length > 0 ? events : prepared.events
+      const ledgerVersion = futuresLedgerVersionOf(source)
+      let next = source
+      let migratable = false
+      if (prepared.issues.length === 0) {
+        const candidate = migrateV1ToV2(source)
+        if (candidate !== undefined) {
+          const migrated = replayFutures(candidate, this.options.accountId)
+          if (migrated.issues.length === 0 && !migrated.state.blocked) {
+            next = candidate
+            migratable = skipped === 0
+          }
+        }
+      }
+      const result = replayFutures(next, this.options.accountId)
+      const issues = [...prepared.issues, ...result.issues]
+      const problem = issues[0]
+        ?? (skipped > 0 ? `含 ${skipped} 行无法解析` : undefined)
+        ?? (result.state.blocked ? result.state.blockedReason : undefined)
+      return {
+        ...base,
+        ledgerVersion,
+        lastSeq: result.state.lastSeq,
+        tradeDate: result.state.tradeDate,
+        cashCents: result.state.cashCents,
+        valid: issues.length === 0 && skipped === 0 && !result.state.blocked,
+        migratable,
+        ...(problem === undefined ? {} : { problem }),
+      }
+    } catch (error) {
+      return {
+        ...base,
+        ledgerVersion: 0,
+        lastSeq: 0,
+        tradeDate: '',
+        cashCents: 0,
+        valid: false,
+        migratable: false,
+        problem: String(error),
+      }
+    }
+  }
+
+  /**
+   * Replace the live ledger with one snapshot, migrating a v1 snapshot first.
+   *
+   * Recovery stays available while the live ledger is blocked, and the
+   * pre-restore copy is written only after the target has replayed cleanly.
+   */
+  override async restore(name: string): Promise<FuturesAccountState> {
+    const file = snapshotPath(this.backups(), name)
+    return this.enqueue(async () => {
+      // Host readiness is not a damaged ledger: propagate it before any write.
+      await this.waitReady()
+      // Settle an in-flight load first so its repaired/blocked state cannot
+      // overwrite the restored state afterwards.
+      await this.ensureLoaded().catch(error => { if (typeof error === 'object' && error !== null && error.code === 'INTERNAL') throw error })
+      const { events, skipped } = await readEventsFile<FuturesLedgerEvent>(file)
+      if (events.length === 0 && skipped === 0) throw new Error(`快照 ${name} 是空的`)
+      if (skipped > 0) throw new Error(`快照 ${name} 含 ${skipped} 行无法解析，拒绝恢复`)
+      const prepared = prepareFuturesLedger(events)
+      if (prepared.issues.length > 0) throw new Error(`快照 ${name} 结构损坏：${prepared.issues.join('; ')}`)
+      const next = migrateV1ToV2(prepared.events) ?? prepared.events
+      const result = replayFutures(next, this.options.accountId)
+      if (result.issues.length > 0) throw new Error(`快照 ${name} 对账失败：${result.issues.join('; ')}`)
+      if (result.state.blocked) throw new Error(`快照 ${name} 无法恢复：${result.state.blockedReason ?? '版本不兼容'}`)
+      await writeSnapshot(this.store, this.backups(), 'pre-restore')
+      await this.store.replace(next)
+      this.state = result.state
+      this.loading = Promise.resolve(result.state)
+      return this.state
     })
   }
 

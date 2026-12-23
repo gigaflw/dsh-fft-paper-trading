@@ -25,13 +25,13 @@ function stockOpened(version = PAPER_LEDGER_VERSION, settings = DEFAULT_SETTINGS
   }
 }
 
-function futuresOpened() {
+function futuresOpened(version = FUTURES_LEDGER_VERSION) {
   return {
     seq: 1,
     id: 'evt-1',
     ts: at,
     type: 'account.opened',
-    payload: { accountId: FUTURES_ACCOUNT_ID, settings: DEFAULT_FUTURES_SETTINGS, initialCashCents: DEFAULT_FUTURES_SETTINGS.initialCashCents, tradeDate: '2026-10-20', ledgerVersion: FUTURES_LEDGER_VERSION },
+    payload: { accountId: FUTURES_ACCOUNT_ID, settings: DEFAULT_FUTURES_SETTINGS, initialCashCents: DEFAULT_FUTURES_SETTINGS.initialCashCents, tradeDate: '2026-10-20', ledgerVersion: version },
   }
 }
 
@@ -322,6 +322,72 @@ test('recovery: the futures ledger shares the same snapshot and restore path', a
     assert.equal(restored.lastSeq, 1)
     const live = (await readFile(file, 'utf8')).trim().split('\n')
     assert.equal(live.length, 1)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('recovery: a v1 futures snapshot, including the pre-migrate copy, is listed as migratable and restores to v2', async () => {
+  const home = homeOf('restore-futures-v1')
+  const file = await writeLedger(home, FUTURES_ACCOUNT_ID, [futuresOpened(1)])
+  try {
+    const first = new FuturesRepo({ home })
+    const migrated = await first.current()
+    assert.equal(migrated.blocked, false)
+    assert.equal(migrated.ledgerVersion, FUTURES_LEDGER_VERSION)
+    const preMigrate = (await backups(home, FUTURES_ACCOUNT_ID)).find(name => name.startsWith('events-pre-migrate-'))
+    assert.ok(preMigrate, 'the live v1 ledger migration keeps a v1 snapshot')
+
+    const listed = await first.snapshots()
+    const candidate = listed.find(snapshot => snapshot.name === preMigrate)
+    assert.equal(candidate?.ledgerVersion, 1)
+    assert.equal(candidate?.valid, true)
+    assert.equal(candidate?.migratable, true)
+    assert.equal(candidate?.cashCents, DEFAULT_FUTURES_SETTINGS.initialCashCents)
+
+    // The migrated live file is now damaged; the old v1 copy is the recovery path.
+    await appendEvent(home, FUTURES_ACCOUNT_ID, {
+      seq: 3, id: 'evt-3', ts: at, type: 'ledger.violation',
+      payload: { check: 'test', expected: 'consistent', actual: '人为写入的损坏' },
+    })
+    const broken = new FuturesRepo({ home })
+    assert.equal((await broken.current()).blocked, true)
+    const restored = await broken.restore(preMigrate)
+    assert.equal(restored.blocked, false)
+    assert.equal(restored.ledgerVersion, FUTURES_LEDGER_VERSION)
+    assert.equal(restored.cashCents, DEFAULT_FUTURES_SETTINGS.initialCashCents)
+    const live = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(live[0].payload.ledgerVersion, FUTURES_LEDGER_VERSION)
+    const marker = live.find(event => event.type === 'ledger.migrated')
+    assert.deepEqual(marker?.payload, { from: 1, to: 2 })
+    assert.ok((await backups(home, FUTURES_ACCOUNT_ID)).some(name => name.startsWith('events-pre-restore-')), 'the damaged live file is kept before restoring')
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('recovery: a v1 futures backup file from before the upgrade restores, while a newer-version futures snapshot is refused', async () => {
+  const home = homeOf('restore-futures-old-backup')
+  await writeLedger(home, FUTURES_ACCOUNT_ID, [futuresOpened()])
+  const dir = backupsDir(home, FUTURES_ACCOUNT_ID)
+  await mkdir(dir, { recursive: true })
+  const oldName = 'events-auto-2026-12-01T02-00-00-000Z.jsonl'
+  await writeFile(join(dir, oldName), `${JSON.stringify(futuresOpened(1))}\n`, 'utf8')
+  await writeFile(join(dir, 'events-auto-newer.jsonl'), `${JSON.stringify(futuresOpened(FUTURES_LEDGER_VERSION + 1))}\n`, 'utf8')
+  try {
+    const repo = new FuturesRepo({ home })
+    const listed = await repo.snapshots()
+    const old = listed.find(snapshot => snapshot.name === oldName)
+    assert.equal(old?.valid, true)
+    assert.equal(old?.migratable, true)
+    const newer = listed.find(snapshot => snapshot.name === 'events-auto-newer.jsonl')
+    assert.equal(newer?.valid, false)
+    assert.match(newer?.problem ?? '', /不兼容|高于/)
+    await assert.rejects(repo.restore('events-auto-newer.jsonl'), /无法恢复|不兼容|高于/)
+    const restored = await repo.restore(oldName)
+    assert.equal(restored.blocked, false)
+    assert.equal(restored.ledgerVersion, FUTURES_LEDGER_VERSION)
+    assert.equal(restored.lastSeq, 2)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
