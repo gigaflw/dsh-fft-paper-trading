@@ -28,6 +28,13 @@ export interface DistributionResult {
   state: DataState
   /** Canonical id → what that instrument paid per share; absent means nothing. */
   signals: Record<string, DistributionSignal>
+  /**
+   * Symbols for which upstream returned a matching row for this date, even
+   * when the payout is zero (factor 1 / no cash dividend). A symbol absent from
+   * both `signals` and `published` has no data yet and may still be published
+   * later today; a symbol in `published` without a signal is a final "no payout".
+   */
+  published?: string[]
   notice?: string
   noticeCode?: string
 }

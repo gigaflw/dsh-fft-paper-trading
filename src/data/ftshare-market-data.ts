@@ -446,6 +446,7 @@ export class FtshareMarketData implements MarketDataPort {
    */
   async distributions(symbols: string[], date: string): Promise<DistributionResult> {
     const signals: Record<string, DistributionSignal> = {}
+    const published: string[] = []
     const notices: string[] = []
     let noticeCode: string | undefined
     let state: DataState = 'ok'
@@ -468,6 +469,7 @@ export class FtshareMarketData implements MarketDataPort {
         // multiply this instrument's previous close by someone else's factor.
         const row = result.rows.find(item =>
           String(item.symbol ?? '') === symbol.id && String(item.trade_date ?? compact) === compact)
+        if (row !== undefined) published.push(symbol.id)
         const factor = row === undefined ? 1 : Number(row.adj_factor)
         if (Number.isFinite(factor) && factor > 1) signals[symbol.id] = { factor }
         continue
@@ -489,6 +491,7 @@ export class FtshareMarketData implements MarketDataPort {
       }
       const row = result.rows.find(item =>
         String(item.ex_dividend_date ?? '') === date && String(item.symbol ?? '') === symbol.id)
+      if (row !== undefined) published.push(symbol.id)
       const ratio = row === undefined ? 0 : Number(row.cash_dividend_ratio)
       const perShare = Number.isFinite(ratio) && ratio > 0 ? ratio / 10 : 0
       if (perShare > 0) signals[symbol.id] = { perShare }
@@ -496,6 +499,7 @@ export class FtshareMarketData implements MarketDataPort {
     return {
       state,
       signals,
+      ...(published.length === 0 ? {} : { published }),
       ...(notices.length === 0 ? {} : { notice: notices.join('；') }),
       ...(noticeCode === undefined ? {} : { noticeCode }),
     }

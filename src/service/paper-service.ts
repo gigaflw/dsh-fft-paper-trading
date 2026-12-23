@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type {
   AccountView,
   Bar,
@@ -51,6 +53,7 @@ import { LedgerAdmin, type LedgerStatusView } from './ledger-admin.js'
 import { moveCash as runCashMove, openAccountOnce } from './account-moves.js'
 import { QuoteRefreshGate } from './quote-gate.js'
 import { classifyDataProblem, friendlyDataNotice } from './data-source.js'
+import { writeFileAtomic } from '../store/atomic-file.js'
 
 export interface PaperServiceOptions {
   repo: AccountStore
@@ -101,7 +104,12 @@ interface BasketPlaceOutcome {
   blocked?: boolean
 }
 
-/** Orchestrates the ledger, the data port, the calendar and the clock. No IO of its own. */
+/**
+ * Orchestrates the ledger, the data port, the calendar and the clock.
+ *
+ * Reads only touch the ledger; optional dividend metadata is refreshed in the
+ * background and writes through the repo, plus a small per-account check cache.
+ */
 export class PaperService {
   private readonly settings: PaperSettings
   private readonly accountId: string
@@ -115,6 +123,7 @@ export class PaperService {
   private readonly otherFundSymbols = new Set<string>()
   /** Failed metadata asks wait before another upstream try. */
   private fundKindRetryAt = 0
+  private fundKindAttempts = 0
   /** Trade date the ex-dividend hints below belong to. */
   private exDividendDate = ''
   /** Fund symbol → what the row needs to explain today's ex-dividend drop. */
@@ -125,7 +134,13 @@ export class PaperService {
   private readonly exDividendPayables = new Map<string, { symbol: string; qty: number; perShare: number; amountCents: number }>()
   /** Already-rolled closes whose recent payouts were checked for a late booking. */
   private readonly reconciledClosedDates = new Set<string>()
+  /** Snapshot stamp each reconciled close was checked against, for cache reloads. */
+  private readonly reconciledClosedStamps = new Map<string, string>()
+  private dividendChecksLoaded = false
   private closedReconcileRetryAt = 0
+  private closedReconcileFailures = 0
+  /** Single-flight optional refresh; account reads never await it. */
+  private dividendRefresh: Promise<void> | undefined
 
   private admin: LedgerAdmin<AccountState, AccountView> | undefined
 
@@ -189,10 +204,35 @@ export class PaperService {
 
   async account(): Promise<AccountView> {
     const state = await this.sync()
-    await this.classifyHeldFunds(state)
-    let settled = await this.refreshExDividendHints(state)
-    settled = await this.reconcileClosedFundPayouts(settled)
-    return this.viewOf(settled)
+    // Fund labels, ex-dividend hints and late-payout repairs are display/repair
+    // metadata. They may call upstream slowly, so opening the panel must not
+    // wait for them; the next poll picks up whatever the refresh settled.
+    this.startDividendRefresh(state)
+    return this.viewOf(state)
+  }
+
+  /**
+   * Wait until the current optional dividend refresh has finished. The RPC
+   * path never calls this; tests and maintenance callers use it to observe the
+   * settled state deterministically.
+   */
+  async whenDividendsSettled(): Promise<void> {
+    while (this.dividendRefresh !== undefined) await this.dividendRefresh
+  }
+
+  private startDividendRefresh(state: AccountState): void {
+    if (this.dividendRefresh !== undefined) return
+    this.dividendRefresh = (async () => {
+      try {
+        await this.classifyHeldFunds(state)
+        const hinted = await this.refreshExDividendHints(state)
+        await this.reconcileClosedFundPayouts(hinted)
+      } catch (error) {
+        this.options.logger?.warn(`paper-trading: dividend refresh failed: ${String(error)}`)
+      }
+    })().finally(() => {
+      this.dividendRefresh = undefined
+    })
   }
 
   /** Open the account on first use, through the store transaction. */
@@ -233,14 +273,18 @@ export class PaperService {
     try {
       result = await lookup.call(this.options.data, pending)
     } catch (error) {
-      this.fundKindRetryAt = now + 60_000
+      this.fundKindAttempts += 1
+      this.fundKindRetryAt = now + Math.min(15 * 60_000, 60_000 * 2 ** (this.fundKindAttempts - 1))
       this.options.logger?.warn(`paper-trading: fund classification failed: ${String(error)}`)
       return
     }
     if (result.state !== 'ok') {
-      this.fundKindRetryAt = now + 60_000
+      this.fundKindAttempts += 1
+      this.fundKindRetryAt = now + Math.min(15 * 60_000, 60_000 * 2 ** (this.fundKindAttempts - 1))
       return
     }
+    this.fundKindAttempts = 0
+    this.fundKindRetryAt = 0
     for (const symbol of result.moneyMarket) {
       this.moneyMarketSymbols.add(symbol)
       this.otherFundSymbols.delete(symbol)
@@ -256,9 +300,11 @@ export class PaperService {
    * The price falls by the payout on the ex-date, while the cash arrives at
    * the close, so the row is red in between. The adjustment factor is only
    * published during or after that day: one probe per entitled fund is made
-   * while trading, then a bounded backoff retries after the close. A probe
-   * never invents a payout; a missing or failed answer just leaves the hint
-   * off. If a signal appears only after today's snapshot was written, the
+   * while trading, then a bounded backoff retries after the close only for
+   * funds whose row is still missing. A row with factor 1 is already final
+   * data ("no payout") and is not asked again today. A probe never invents a
+   * payout; a missing or failed answer just leaves the hint off. If a signal
+   * appears only after today's snapshot was written, the
    * same call books the now-confirmed payout as a late distribution so the
    * hint and the cash it describes cannot disagree.
    */
@@ -296,9 +342,11 @@ export class PaperService {
     }
     if (pending.length > 0) {
       let signals: Record<string, Parameters<typeof distributionPerShare>[0]> = {}
+      let published = new Set<string>()
       try {
         const result = await lookup.call(this.options.data, pending, date)
         signals = result.signals
+        if (result.state === 'ok' && result.published !== undefined) published = new Set(result.published)
       } catch (error) {
         this.options.logger?.warn(`paper-trading: ex-dividend hint failed for ${date}: ${String(error)}`)
       }
@@ -319,6 +367,12 @@ export class PaperService {
           // the shares were sold today, so booking follows the entitlement,
           // not whether a row is still on screen.
           this.exDividendPayables.set(symbol, { symbol, qty, perShare, amountCents })
+          continue
+        }
+        if (published.has(symbol)) {
+          // Upstream returned a dated row with no payout (factor 1): the day's
+          // answer for this fund is final, so do not probe it again today.
+          this.exDividendProbes.set(symbol, { nextTryAt: Number.POSITIVE_INFINITY, attempts: 0 })
           continue
         }
         // Still unpublished (or the lookup failed). Retry right after the
@@ -363,6 +417,7 @@ export class PaperService {
     if (lookup === undefined) return state
     const nowMs = this.now().getTime()
     if (nowMs < this.closedReconcileRetryAt) return state
+    await this.loadClosedChecks(state)
     const recent = state.dayEquity.filter(point => point.date < state.tradeDate).slice(-CLOSED_PAYOUT_LOOKBACK)
     if (recent.length === 0) return state
     let current = state
@@ -371,6 +426,7 @@ export class PaperService {
       if (this.reconciledClosedDates.has(closed.date)) continue
       const previous = [...current.dayEquity].reverse().find(point => point.date < closed.date)
       if (previous === undefined) {
+        // Nothing to ask upstream; only remember for this process.
         this.reconciledClosedDates.add(closed.date)
         continue
       }
@@ -383,6 +439,7 @@ export class PaperService {
         entitled.set(item.symbol, item.qty)
       }
       if (entitled.size === 0) {
+        // Every entitled fund is already booked or money-market: no call to cache.
         this.reconciledClosedDates.add(closed.date)
         continue
       }
@@ -403,20 +460,89 @@ export class PaperService {
           late.push({ symbol, qty, perShare, source: 'etf-adj-factor' })
         }
       }
-      if (result.state === 'ok') this.reconciledClosedDates.add(closed.date)
-      else failed = true
-      if (late.length === 0) continue
+      if (late.length === 0) {
+        if (result.state === 'ok') await this.rememberClosedDate(closed.date, closed.recordedAt ?? '')
+        else failed = true
+        continue
+      }
       const settled = await this.settleLateDividends(current, closed.date, late)
       if (late.some(item => !hasFundDividend(settled, closed.date, item.symbol))) {
         // The write did not land (for example the ledger was busy); retry later
         // instead of remembering this date as complete.
         this.reconciledClosedDates.delete(closed.date)
+        this.reconciledClosedStamps.delete(closed.date)
+        failed = true
+      } else if (result.state === 'ok') {
+        // The late booking replaced the snapshot; remember the corrected stamp
+        // so a reload does not mistake the old cache entry for a newer one.
+        const corrected = settled.dayEquity.find(point => point.date === closed.date)?.recordedAt ?? closed.recordedAt ?? ''
+        await this.rememberClosedDate(closed.date, corrected)
+      } else {
         failed = true
       }
       current = settled
     }
-    if (failed) this.closedReconcileRetryAt = nowMs + 60_000
+    if (failed) {
+      this.closedReconcileFailures += 1
+      this.closedReconcileRetryAt = nowMs + Math.min(15 * 60_000, 60_000 * 2 ** (this.closedReconcileFailures - 1))
+    } else {
+      this.closedReconcileFailures = 0
+      this.closedReconcileRetryAt = 0
+    }
     return current
+  }
+
+  /** Sidecar file beside the ledger, holding only closed-date check stamps. */
+  private dividendChecksFile(): string | undefined {
+    const ledger = this.options.repo.ledgerPath
+    return ledger === undefined ? undefined : join(dirname(ledger), 'dividend-checks.json')
+  }
+
+  /**
+   * Load completed closed-date checks once per service. A cached date is only
+   * trusted while the same closed snapshot (by recordedAt) is still present,
+   * so restoring an older ledger or resetting the account re-checks it.
+   */
+  private async loadClosedChecks(state: AccountState): Promise<void> {
+    if (this.dividendChecksLoaded) return
+    this.dividendChecksLoaded = true
+    const file = this.dividendChecksFile()
+    if (file === undefined) return
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(file, 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.options.logger?.warn(`paper-trading: ignoring unreadable dividend check cache: ${String(error)}`)
+      }
+      return
+    }
+    if (typeof raw !== 'object' || raw === null || (raw as { version?: unknown }).version !== 1) return
+    const stamps = (raw as { stamps?: unknown }).stamps
+    if (typeof stamps !== 'object' || stamps === null) return
+    for (const point of state.dayEquity) {
+      if (point.date >= state.tradeDate) continue
+      const stamp = (stamps as Record<string, unknown>)[point.date]
+      if (typeof stamp === 'string' && stamp === (point.recordedAt ?? '')) {
+        this.reconciledClosedDates.add(point.date)
+        this.reconciledClosedStamps.set(point.date, stamp)
+      }
+    }
+  }
+
+  /** Persist a completed historical check (best effort; memory still works). */
+  private async rememberClosedDate(date: string, stamp: string): Promise<void> {
+    if (this.reconciledClosedStamps.get(date) === stamp) return
+    this.reconciledClosedDates.add(date)
+    this.reconciledClosedStamps.set(date, stamp)
+    const file = this.dividendChecksFile()
+    if (file === undefined) return
+    try {
+      const stamps = Object.fromEntries([...this.reconciledClosedStamps].sort(([left], [right]) => left.localeCompare(right)))
+      await writeFileAtomic(file, `${JSON.stringify({ version: 1, stamps }, null, 2)}\n`)
+    } catch (error) {
+      this.options.logger?.warn(`paper-trading: could not save dividend check cache: ${String(error)}`)
+    }
   }
 
   /**

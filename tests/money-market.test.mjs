@@ -215,6 +215,7 @@ test('money-market hint: positions are labelled once from fund metadata without 
   const data = makeData()
   const now = { current: at('2026-10-20', '10:00') }
   const { service } = makeService(home, data, now)
+  let otherService
   try {
     setFundBars(data)
     data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
@@ -227,13 +228,18 @@ test('money-market hint: positions are labelled once from fund metadata without 
         : { state: 'failed', moneyMarket: [], notice: 'down' }
     }
     const empty = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(empty.positions.length, 0)
     assert.equal(asked.length, 0, 'an empty account asks for no fund metadata')
 
     await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
+    await service.account()
+    await service.whenDividendsSettled()
     const bought = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(bought.positions.find(item => item.symbol === '511990.SH').moneyMarket, true)
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(asked.length, 1, 'a revealed classification is not requested again')
 
     // A failed lookup must not label the holding as a non-money-market fund;
@@ -241,20 +247,60 @@ test('money-market hint: positions are labelled once from fund metadata without 
     now.current = at('2026-10-20', '10:01')
     const otherHome = makeHome('money-fund-hint-failed')
     const other = makeService(otherHome, data, now)
+    otherService = other.service
     state = 'failed'
     try {
       await other.service.account()
+      await other.service.whenDividendsSettled()
       await other.service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 100 })
       const before = asked.length
+      await other.service.account()
+      await other.service.whenDividendsSettled()
       const view = await other.service.account()
+      await other.service.whenDividendsSettled()
       assert.equal(view.positions.find(item => item.symbol === '511990.SH').moneyMarket, undefined)
       assert.equal(asked.length, before + 1)
       await other.service.account()
+      await other.service.whenDividendsSettled()
       assert.equal(asked.length, before + 1, 'a failed lookup waits before retrying')
     } finally {
+      if (otherService !== undefined) await otherService.whenDividendsSettled().catch(() => {})
       await rm(otherHome, { recursive: true, force: true })
     }
   } finally {
+    await service.whenDividendsSettled().catch(() => {})
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('money-market hint: opening the account does not wait for slow fund metadata', async () => {
+  const home = makeHome('money-fund-hint-nonblocking')
+  const data = makeData()
+  const now = { current: at('2026-10-20', '10:00') }
+  const { service } = makeService(home, data, now)
+  try {
+    setFundBars(data)
+    data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    let release
+    let started = false
+    const gate = new Promise(resolve => { release = resolve })
+    data.moneyMarketFunds = async () => {
+      started = true
+      await gate
+      return { state: 'ok', moneyMarket: ['511990.SH'] }
+    }
+    await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
+    const first = await service.account()
+    assert.equal(first.positions.find(item => item.symbol === '511990.SH').moneyMarket, undefined)
+    for (let attempt = 0; attempt < 100 && !started; attempt += 1) await new Promise(resolve => setTimeout(resolve, 1))
+    assert.equal(started, true, 'fund metadata lookup runs in the background')
+    release()
+    await service.whenDividendsSettled()
+    const after = await service.account()
+    await service.whenDividendsSettled()
+    assert.equal(after.positions.find(item => item.symbol === '511990.SH').moneyMarket, true)
+  } finally {
+    await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })

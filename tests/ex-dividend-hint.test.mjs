@@ -75,6 +75,7 @@ function makeService(home, data, now) {
 async function holdBondEtfOverRecordDate(home, data, now) {
   const { service } = makeService(home, data, now)
   await service.account()
+  await service.whenDividendsSettled()
   data.setQuote('511010.SH', PREV_CLOSE, now.current.toISOString(), { name: '国债ETF', prevClose: 141.8 })
   const buy = await service.place({ symbol: '511010.SH', side: 'buy', type: 'market', qty: 3100 })
   assert.equal(buy.status, 'filled')
@@ -85,8 +86,9 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
   const home = makeHome('ex-div-hint-intraday')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let service
   try {
-    const service = await holdBondEtfOverRecordDate(home, data, now)
+    service = await holdBondEtfOverRecordDate(home, data, now)
     const cashAfterBuy = (await service.account()).cash
     let calls = 0
     data.exDividendHints = async (symbols, date) => {
@@ -98,7 +100,11 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
 
     now.current = at('2026-12-22', '10:00')
     data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    const firstRead = await service.account()
+    assert.equal(firstRead.positions.find(item => item.symbol === '511010.SH').exDividend, undefined, 'opening returns before the optional hint lookup')
+    await service.whenDividendsSettled()
     const account = await service.account()
+    await service.whenDividendsSettled()
     const position = account.positions.find(item => item.symbol === '511010.SH')
     assert.ok(position.unrealizedPnlCents < 0, 'the price alone makes the row red on the ex-date')
     const hint = position.exDividend
@@ -125,6 +131,7 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
 
     // A positive signal is remembered for the trade date; another poll costs nothing.
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(calls, 1)
     let { events } = await new EventStore(eventsPath(home, 'default')).readAll()
     assert.ok(!events.some(event => event.type === 'cash.dividend'), 'the read path wrote no dividend')
@@ -134,7 +141,10 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
     // not stop the evening poll from booking what it already knows is owed.
     now.current = at('2026-12-22', '16:00')
     data.setQuote('511010.SH', 138.0, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
+    await service.account()
+    await service.whenDividendsSettled()
     const afterClose = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(calls, 1, 'a resolved signal is not probed again')
     assert.equal(Math.round(afterClose.cash * 100), Math.round(cashAfterBuy * 100) + 343_485)
     const settledPosition = afterClose.positions.find(item => item.symbol === '511010.SH')
@@ -150,6 +160,7 @@ test('ex-dividend hint: a bond ETF trading ex-date gets the payout explained, no
     ;({ events } = await new EventStore(eventsPath(home, 'default')).readAll())
     assert.equal(events.filter(event => event.type === 'cash.dividend').length, 1, 'paid once across repeated polls')
   } finally {
+    await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -158,16 +169,22 @@ test('ex-dividend hint: after the close it still derives from the record-date sn
   const home = makeHome('ex-div-hint-after-close')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let service
   try {
-    const service = await holdBondEtfOverRecordDate(home, data, now)
+    service = await holdBondEtfOverRecordDate(home, data, now)
     const before = await service.account()
+    await service.whenDividendsSettled()
     data.exDividendHints = async () => ({ state: 'ok', signals: { '511010.SH': { factor: FACTOR } } })
 
     // Jump straight to the evening: today's closed snapshot now exists, but the
     // payout and previous close still come from 12-21, not from today's close.
     now.current = at('2026-12-22', '19:00')
     data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    const firstEvening = await service.account()
+    assert.equal(firstEvening.positions.find(item => item.symbol === '511010.SH').exDividend, undefined, 'the evening read returns before the hint refresh')
+    await service.whenDividendsSettled()
     const account = await service.account()
+    await service.whenDividendsSettled()
     assert.ok(account.settings !== undefined)
     const hint = account.positions.find(item => item.symbol === '511010.SH').exDividend
     assert.ok(hint)
@@ -204,11 +221,15 @@ test('ex-dividend hint: after the close it still derives from the record-date sn
 
     // Polling again, or reopening the panel in a fresh service, must not pay twice.
     await service.account()
-    const restarted = await makeService(home, data, now).service.account()
+    await service.whenDividendsSettled()
+    const restartedService = makeService(home, data, now).service
+    const restarted = await restartedService.account()
+    await restartedService.whenDividendsSettled()
     assert.equal(Math.round(restarted.cash * 100), Math.round(account.cash * 100))
     const after = await new EventStore(eventsPath(home, 'default')).readAll()
     assert.equal(after.events.filter(event => event.type === 'cash.dividend').length, 1)
   } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -217,14 +238,18 @@ test('ex-dividend hint: a payout already booked by the close is never paid again
   const home = makeHome('ex-div-hint-no-double')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let service
   try {
-    const service = await holdBondEtfOverRecordDate(home, data, now)
+    service = await holdBondEtfOverRecordDate(home, data, now)
     // The normal close sees the factor and books the payout before day.closed.
     data.distributions = async () => ({ state: 'ok', signals: { '511010.SH': { factor: FACTOR } } })
     data.exDividendHints = async () => ({ state: 'ok', signals: { '511010.SH': { factor: FACTOR } } })
     now.current = at('2026-12-22', '16:00')
     data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    await service.account()
+    await service.whenDividendsSettled()
     const account = await service.account()
+    await service.whenDividendsSettled()
     assert.ok(account.positions.find(item => item.symbol === '511010.SH').exDividend)
     const { events } = await new EventStore(eventsPath(home, 'default')).readAll()
     const dividends = events.filter(event => event.type === 'cash.dividend')
@@ -233,6 +258,7 @@ test('ex-dividend hint: a payout already booked by the close is never paid again
     assert.equal(events.filter(event => event.type === 'day.closed' && event.payload.date === '2026-12-22').length, 1)
     assert.deepEqual(replay(events, 'default').issues, [])
   } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -241,8 +267,9 @@ test('ex-dividend hint: unpublished factors are probed sparingly, then retried a
   const home = makeHome('ex-div-hint-retry')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let service
   try {
-    const service = await holdBondEtfOverRecordDate(home, data, now)
+    service = await holdBondEtfOverRecordDate(home, data, now)
     let published = false
     data.exDividendHints = async (symbols, date) => {
       data.exDividendCalls.push({ symbols: [...symbols], date })
@@ -252,16 +279,22 @@ test('ex-dividend hint: unpublished factors are probed sparingly, then retried a
     now.current = at('2026-12-22', '10:00')
     data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
     let account = await service.account()
+    await service.whenDividendsSettled()
+    account = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined, 'no data yet means no hint, not a fake zero payout')
     assert.equal(data.exDividendCalls.length, 1)
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 1, 'one probe per held fund while trading, not one per poll')
 
     // The close ran with no published factor; the hint probe retries after it.
     now.current = at('2026-12-22', '16:00')
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 2)
     account = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 2, 'backoff suppresses an immediate second ask')
     assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
 
@@ -269,9 +302,13 @@ test('ex-dividend hint: unpublished factors are probed sparingly, then retried a
     published = true
     now.current = new Date('2026-12-22T16:01:01+08:00')
     account = await service.account()
+    await service.whenDividendsSettled()
+    account = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 3)
     assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend.amountCents, 343_485)
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 3, 'a found signal is not requested again')
 
     // The next trade date is no longer this fund's ex-date.
@@ -279,8 +316,12 @@ test('ex-dividend hint: unpublished factors are probed sparingly, then retried a
     now.current = at('2026-12-23', '09:31')
     data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
     account = await service.account()
+    await service.whenDividendsSettled()
+    account = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
   } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -289,9 +330,14 @@ test('ex-dividend hint: a fresh service next morning still books the payout the 
   const home = makeHome('ex-div-hint-next-morning')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let original
+  let restarted
+  let third
   try {
-    const original = await holdBondEtfOverRecordDate(home, data, now)
-    const cashAfterBuy = (await original.account()).cash
+    original = await holdBondEtfOverRecordDate(home, data, now)
+    const before = await original.account()
+    await original.whenDividendsSettled()
+    const cashAfterBuy = before.cash
     const asked = []
     data.exDividendHints = async (symbols, date) => {
       asked.push({ symbols: [...symbols], date })
@@ -302,8 +348,12 @@ test('ex-dividend hint: a fresh service next morning still books the payout the 
     // instance, so only the already-closed snapshot and the published factor remain.
     now.current = at('2026-12-23', '09:31')
     data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
-    const restarted = makeService(home, data, now).service
+    restarted = makeService(home, data, now).service
+    const firstRead = await restarted.account()
+    assert.equal(firstRead.positions.find(item => item.symbol === '511010.SH').bookedDividendCents, 0, 'the first read returns before the background repair')
+    await restarted.whenDividendsSettled()
     const account = await restarted.account()
+    await restarted.whenDividendsSettled()
     assert.equal(account.tradeDate, '2026-12-23')
     const position = account.positions.find(item => item.symbol === '511010.SH')
     assert.equal(position.exDividend, undefined, '12-23 is not this fund ex-date')
@@ -326,11 +376,17 @@ test('ex-dividend hint: a fresh service next morning still books the payout the 
     const closedChecks = asked.filter(call => call.date === '2026-12-22').length
     assert.equal(closedChecks, 1)
     await restarted.account()
-    await makeService(home, data, now).service.account()
+    await restarted.whenDividendsSettled()
+    third = makeService(home, data, now).service
+    await third.account()
+    await third.whenDividendsSettled()
     assert.equal(asked.filter(call => call.date === '2026-12-22').length, closedChecks)
     const after = await new EventStore(eventsPath(home, 'default')).readAll()
     assert.equal(after.events.filter(event => event.type === 'cash.dividend').length, 1)
   } finally {
+    if (original !== undefined) await original.whenDividendsSettled().catch(() => {})
+    if (restarted !== undefined) await restarted.whenDividendsSettled().catch(() => {})
+    if (third !== undefined) await third.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -339,9 +395,13 @@ test('ex-dividend hint: a missed payout is still found after a later close has b
   const home = makeHome('ex-div-hint-second-last-close')
   const data = makeData()
   const now = { current: at('2026-12-21', '10:00') }
+  let original
+  let restarted
   try {
-    const original = await holdBondEtfOverRecordDate(home, data, now)
-    const cashAfterBuy = (await original.account()).cash
+    original = await holdBondEtfOverRecordDate(home, data, now)
+    const before = await original.account()
+    await original.whenDividendsSettled()
+    const cashAfterBuy = before.cash
     const asked = []
     data.exDividendHints = async (symbols, date) => {
       asked.push({ symbols: [...symbols], date })
@@ -352,8 +412,12 @@ test('ex-dividend hint: a missed payout is still found after a later close has b
     // 12-23 (without the payout), so 12-22 is now the second-newest snapshot.
     now.current = at('2026-12-23', '19:00')
     data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
-    const restarted = makeService(home, data, now).service
+    restarted = makeService(home, data, now).service
+    const firstRead = await restarted.account()
+    assert.equal(firstRead.positions.find(item => item.symbol === '511010.SH').bookedDividendCents, 0, 'the first read returns before the background repair')
+    await restarted.whenDividendsSettled()
     const account = await restarted.account()
+    await restarted.whenDividendsSettled()
     assert.equal(account.tradeDate, '2026-12-23')
     assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
     assert.equal(Math.round(account.cash * 100), Math.round(cashAfterBuy * 100) + 343_485)
@@ -387,9 +451,159 @@ test('ex-dividend hint: a missed payout is still found after a later close has b
     // A further poll does not re-query reconciled dates or pay twice.
     const checks = asked.length
     await restarted.account()
+    await restarted.whenDividendsSettled()
     assert.equal(asked.length, checks)
     assert.equal((await new EventStore(eventsPath(home, 'default')).readAll()).events.filter(event => event.type === 'cash.dividend').length, 1)
   } finally {
+    if (original !== undefined) await original.whenDividendsSettled().catch(() => {})
+    if (restarted !== undefined) await restarted.whenDividendsSettled().catch(() => {})
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('ex-dividend hint: opening the account does not wait for a slow hint lookup', async () => {
+  const home = makeHome('ex-div-hint-nonblocking')
+  const data = makeData()
+  const now = { current: at('2026-12-21', '10:00') }
+  let service
+  try {
+    service = await holdBondEtfOverRecordDate(home, data, now)
+    let release
+    let started = false
+    const gate = new Promise(resolve => { release = resolve })
+    data.exDividendHints = async () => {
+      started = true
+      await gate
+      return { state: 'ok', signals: { '511010.SH': { factor: FACTOR } } }
+    }
+    now.current = at('2026-12-22', '10:00')
+    data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    const first = await service.account()
+    assert.equal(first.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
+    for (let attempt = 0; attempt < 100 && !started; attempt += 1) await new Promise(resolve => setTimeout(resolve, 1))
+    assert.equal(started, true, 'the slow upstream lookup runs in the background')
+    release()
+    await service.whenDividendsSettled()
+    const settled = await service.account()
+    await service.whenDividendsSettled()
+    assert.equal(settled.positions.find(item => item.symbol === '511010.SH').exDividend.amountCents, 343_485)
+  } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('ex-dividend hint: a published row with no payout is final for the day', async () => {
+  const home = makeHome('ex-div-hint-published')
+  const data = makeData()
+  const now = { current: at('2026-12-21', '10:00') }
+  let service
+  try {
+    service = await holdBondEtfOverRecordDate(home, data, now)
+    let calls = 0
+    data.exDividendHints = async (symbols, date) => {
+      calls += 1
+      assert.equal(date, '2026-12-22')
+      return { state: 'ok', signals: {}, published: [...symbols] }
+    }
+    now.current = at('2026-12-22', '10:00')
+    data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    await service.account()
+    await service.whenDividendsSettled()
+    let account = await service.account()
+    await service.whenDividendsSettled()
+    assert.equal(calls, 1, 'a dated row with factor 1 is not retried while trading')
+    assert.equal(account.positions.find(item => item.symbol === '511010.SH').exDividend, undefined)
+
+    now.current = at('2026-12-22', '16:00')
+    data.setQuote('511010.SH', 140.799, now.current.toISOString(), { name: '国债ETF', prevClose: PREV_CLOSE })
+    await service.account()
+    await service.whenDividendsSettled()
+    account = await service.account()
+    await service.whenDividendsSettled()
+    assert.equal(calls, 1, 'nor after the close: the published no-payout row is already the answer')
+  } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('closed-date checks: a successful no-payout check is remembered across a fresh service', async () => {
+  const home = makeHome('ex-div-hint-cache')
+  const data = makeData()
+  const now = { current: at('2026-12-21', '10:00') }
+  let original
+  let first
+  let second
+  try {
+    original = await holdBondEtfOverRecordDate(home, data, now)
+    const asked = []
+    data.exDividendHints = async (symbols, date) => {
+      asked.push({ date, symbols: [...symbols] })
+      return { state: 'ok', signals: {} }
+    }
+    now.current = at('2026-12-23', '09:31')
+    data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
+    first = makeService(home, data, now).service
+    await first.account()
+    await first.whenDividendsSettled()
+    const closedBefore = asked.filter(call => call.date < '2026-12-23').map(call => call.date)
+    assert.ok(closedBefore.length > 0, 'the first fresh service checks recent closed dates')
+
+    second = makeService(home, data, now).service
+    await second.account()
+    await second.whenDividendsSettled()
+    const closedAfter = asked.filter(call => call.date < '2026-12-23').map(call => call.date)
+    assert.deepEqual(closedAfter, closedBefore, 'a fresh service must not re-ask closed dates already answered')
+  } finally {
+    if (original !== undefined) await original.whenDividendsSettled().catch(() => {})
+    if (first !== undefined) await first.whenDividendsSettled().catch(() => {})
+    if (second !== undefined) await second.whenDividendsSettled().catch(() => {})
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('closed-date checks: failures back off instead of retrying every minute', async () => {
+  const home = makeHome('ex-div-hint-failure-backoff')
+  const data = makeData()
+  const now = { current: at('2026-12-21', '10:00') }
+  let original
+  let restarted
+  try {
+    original = await holdBondEtfOverRecordDate(home, data, now)
+    const asked = []
+    data.exDividendHints = async (symbols, date) => {
+      asked.push(date)
+      if (date < '2026-12-23') return { state: 'failed', signals: {}, notice: 'down' }
+      return { state: 'ok', signals: {}, published: [...symbols] }
+    }
+    now.current = at('2026-12-23', '09:31')
+    data.setQuote('511010.SH', 140.9, now.current.toISOString(), { name: '国债ETF', prevClose: 140.799 })
+    restarted = makeService(home, data, now).service
+    const closedCalls = () => asked.filter(date => date < '2026-12-23').length
+    await restarted.account()
+    await restarted.whenDividendsSettled()
+    const firstCount = closedCalls()
+    assert.ok(firstCount > 0)
+
+    now.current = new Date('2026-12-23T09:32:01+08:00')
+    await restarted.account()
+    await restarted.whenDividendsSettled()
+    const secondCount = closedCalls()
+    assert.ok(secondCount > firstCount, 'the first failure retries after one minute')
+
+    now.current = new Date('2026-12-23T09:33:02+08:00')
+    await restarted.account()
+    await restarted.whenDividendsSettled()
+    assert.equal(closedCalls(), secondCount, 'the second backoff is two minutes, not another immediate retry')
+
+    now.current = new Date('2026-12-23T09:34:02+08:00')
+    await restarted.account()
+    await restarted.whenDividendsSettled()
+    assert.ok(closedCalls() > secondCount, 'the retry resumes once the backoff expires')
+  } finally {
+    if (original !== undefined) await original.whenDividendsSettled().catch(() => {})
+    if (restarted !== undefined) await restarted.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -398,9 +612,11 @@ test('ex-dividend hint: empty accounts, money-market funds and stocks are never 
   const home = makeHome('ex-div-hint-scope')
   const data = makeData()
   const now = { current: at('2026-10-20', '10:00') }
+  let service
   try {
-    const { service } = makeService(home, data, now)
+    service = makeService(home, data, now).service
     await service.account()
+    await service.whenDividendsSettled()
     assert.equal(data.exDividendCalls.length, 0, 'an empty account asks nothing')
 
     data.moneyMarketFunds = async () => ({ state: 'ok', moneyMarket: ['511990.SH'] })
@@ -411,12 +627,17 @@ test('ex-dividend hint: empty accounts, money-market funds and stocks are never 
     data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
     await service.place({ symbol: '511990.SH', side: 'buy', type: 'market', qty: 4200 })
     await service.account()
+    await service.whenDividendsSettled()
     now.current = at('2026-10-21', '10:00')
     data.setQuote('511990.SH', 100, now.current.toISOString(), { prevClose: 100 })
+    await service.account()
+    await service.whenDividendsSettled()
     const morning = await service.account()
+    await service.whenDividendsSettled()
     assert.equal(morning.positions.find(item => item.symbol === '511990.SH').moneyMarket, true)
     assert.equal(data.exDividendCalls.length, 0, 'money-market yield has its own hint')
   } finally {
+    if (service !== undefined) await service.whenDividendsSettled().catch(() => {})
     await rm(home, { recursive: true, force: true })
   }
 })
@@ -437,6 +658,7 @@ test('ftshare adapter: ex-dividend hints read only fund factors and keep the nor
   const result = await data.exDividendHints(['511010.SH', '511030.SH', '600519.SH'], '2026-12-22')
   assert.equal(result.state, 'ok')
   assert.deepEqual(result.signals, { '511010.SH': { factor: FACTOR } })
+  assert.deepEqual(result.published, ['511010.SH', '511030.SH'], 'a factor-1 row still counts as published data')
   assert.deepEqual(calls.map(call => call.args.symbol).sort(), ['511010.SH', '511030.SH'], 'only held funds are asked')
   assert.equal(calls[0].args.trade_date, '20261222')
 })
