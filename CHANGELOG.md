@@ -4,6 +4,39 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.14.0] - 2026-12-24
+
+期货模拟盘支持独立多账户与历史手续费重算，持仓展示中文合约名、市值与按交易所参数计收的手续费；股票持仓浮盈亏改为含息口径并新增市值列，持仓页补充除息提示并自动补记迟到的现金分红。
+
+### Added
+
+- 期货支持多账户：可新建、切换、独立记账与设置
+- 期货行情按全部账户共享复用并冻结同轮同合约报价
+- 模型可用账户参数操作不同期货账户并看到实际账户
+- 期货可让 agent 预演并重算历史手续费
+- 期货持仓显示中文合约名与合约市值
+- 期货合约输入即搜，点击空白或按 Esc 收起
+
+### Changed
+
+- 持仓浮盈亏改为含息口径，并新增持仓市值列
+
+### Fixed
+
+- 持仓页为除息基金显示问号说明，并补记迟到发布的现金分红
+- 期货模拟盘按交易所参数计收开平仓手续费
+- 修正燃料油等小额费率合约的手续费计费
+- 修正集运指数等合约的手续费计费
+- 修复底座重载时期货账本可能提前写入
+- 修复升级后旧版期货快照无法恢复
+- 漏记的除息分红可在之后打开面板时自动补回
+- 打开模拟交易不再等待分红探测，已查日期不重查
+
+### Components
+
+- `@dsh-ft/dsh-fft-paper-trading`：`0.13.2` → `0.14.0`
+- `superkline`：`0.9.0`（不变）
+
 ## [0.13.2] - 2026-12-22
 
 接入底座安装身份与 FtShare Key 访问门禁：账本、备份恢复与行情缓存等待安装就绪，旧账户数据保持兼容；访问窗口到期后，模拟盘在行情不可用时明确提示配置 FtShare Key。对外介绍继续强调免费模拟练习。
@@ -521,3 +554,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.13.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.12.3...v0.13.0
 [0.13.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.0...v0.13.1
 [0.13.2]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.1...v0.13.2
+[0.14.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.2...v0.14.0
