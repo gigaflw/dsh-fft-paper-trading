@@ -6,35 +6,24 @@
       return h('label', { className: span ? 'pt-field pt-span-2' : 'pt-field' }, h('span', null, label), children)
     }
 
-    /**
-     * FTShare brand entry in the header's top-right corner.
-     *
-     * One link carries three surfaces: the mark, a label that flips from the
-     * CTA copy to the brand slogan on hover, and the arrow. The idle state is a
-     * plain outline on purpose — this is a marketing entry, not a trading
-     * control, so it must not read as a filled accent until the pointer is on
-     * it. `aria-label` pins the accessible name to the CTA copy: the visible
-     * label changes, and a screen reader must not announce the slogan instead.
-     */
-    const BRAND_LANDING_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
-    const BRAND_IDLE_COPY = '即刻体验 FtShare'
-    const BRAND_APPLY_COPY = '获取 FtShare Key'
-    const BRAND_HOVER_COPY = '有智能的金融数据'
-    /** States where the entry is the place to get a key, so the label says so. */
-    const BRAND_APPLY_STATES = new Set(['free', 'key-required', 'invalid'])
+    /** Resolve a free FtShare Key. The pill lives inside the Key guide card now; the header no longer carries it. */
+    const FTSHARE_KEY_APPLY_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
+    const KEY_GUIDE_LEAD = '免费获取 FtShare Key 即可使用'
+    const KEY_GUIDE_SLOGAN = '有智能的金融数据'
+    const KEY_GUIDE_HINT = '请在右下角「设置 → 金融终端 」配置'
 
     /** FTShare mark; the mask keeps the glyphs inside the rounded tile. */
-    function BrandMark() {
+    function FtBrandMark() {
       return h('svg', {
-        className: 'pt-brand-mark', viewBox: '0 0 24.0702 24', 'aria-hidden': 'true', focusable: 'false',
+        className: 'pt-key-mark', viewBox: '0 0 24.0702 24', 'aria-hidden': 'true', focusable: 'false',
       },
         h('defs', null,
-          h('mask', { id: 'pt-brand-mark-tile', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 25, height: 24 },
+          h('mask', { id: 'pt-key-mark-tile', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 25, height: 24 },
             h('path', {
               d: 'M19.1579 0H4.91228C2.1993 0 0 2.19289 0 4.89796V19.102C0 21.8071 2.1993 24 4.91228 24H19.1579C21.8709 24 24.0702 21.8071 24.0702 19.102V4.89796C24.0702 2.19289 21.8709 0 19.1579 0Z',
               fill: '#fff',
             }))),
-        h('g', { mask: 'url(#pt-brand-mark-tile)' },
+        h('g', { mask: 'url(#pt-key-mark-tile)' },
           h('path', {
             d: 'M23.5789 0H0.491228C0.21993 0 0 0.219289 0 0.489796V4.40816C0 4.67868 0.21993 4.89796 0.491228 4.89796H23.5789C23.8503 4.89796 24.0702 4.67868 24.0702 4.40816V0.489796C24.0702 0.219289 23.8503 0 23.5789 0Z',
             fill: '#0000FF',
@@ -50,29 +39,143 @@
       )
     }
 
-    /**
-     * Header brand entry: mark + label that flips to the slogan on hover.
-     *
-     * The idle label follows the data-source state: while no key is configured
-     * (or the stored one is unusable) the entry is the way to get one, so it
-     * reads 获取 FtShare Key; otherwise it stays the brand CTA. Both labels
-     * share one grid cell, so the wider slogan fixes the width either way.
-     */
-    function BrandPill({ state }) {
-      const idle = BRAND_APPLY_STATES.has(state) ? BRAND_APPLY_COPY : BRAND_IDLE_COPY
-      return h('a', {
-        className: 'pt-brand-pill', href: BRAND_LANDING_URL, target: '_blank',
-        rel: 'noopener noreferrer', 'aria-label': idle,
-      },
-        h(BrandMark),
-        h('span', { className: 'pt-brand-swap', 'aria-hidden': 'true' },
-          h('span', { className: 'pt-brand-idle' }, idle),
-          h('span', { className: 'pt-brand-hover' }, BRAND_HOVER_COPY)),
-        h('svg', {
-          className: 'pt-brand-arrow', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-          strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
-        }, h('path', { d: 'M7 17 17 7M7 7h10v10' })),
-      )
+    function KeyGlyph() {
+      return h('svg', { className: 'pt-key-glyph', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('circle', { cx: 7.2, cy: 12, r: 3.4 }),
+        h('path', { d: 'M10.6 12H21M17.4 12v3M20.4 12v2.2' }))
+    }
+
+    function SettingsGearGlyph() {
+      return h('svg', { className: 'pt-key-gear', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('circle', { cx: 12, cy: 12, r: 3 }),
+        h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' }))
+    }
+
+    // The key guide collapses for this app run only; the bottom bar and header
+    // no longer keep a permanent "get key" marketing entry.
+    let keyGuideCollapsed = false
+    const keyGuideListeners = new Set()
+    function setKeyGuideCollapsed(value) {
+      if (keyGuideCollapsed === value) return
+      keyGuideCollapsed = value
+      for (const listener of [...keyGuideListeners]) listener()
+    }
+    function useKeyGuideCollapsed(state) {
+      const [, force] = useState(0)
+      useEffect(() => {
+        const listener = () => force(value => value + 1)
+        keyGuideListeners.add(listener)
+        return () => { keyGuideListeners.delete(listener) }
+      }, [])
+      useEffect(() => {
+        if (state !== 'key-required' && keyGuideCollapsed) setKeyGuideCollapsed(false)
+      }, [state])
+      return keyGuideCollapsed
+    }
+
+    // Private host DOM bridge. The host exposes openSection only inside its own
+    // settings slots, so this mirrors the real clicks (account menu -> 设置 ->
+    // 金融终端) and focuses #ftshare-api-key. It never reads or writes a Key.
+    const PT_KEY_SETTINGS_LABELS = ['金融终端', 'FT Terminal']
+    function ptWaitForDom(predicate, timeoutMs) {
+      return new Promise(resolve => {
+        const immediate = predicate()
+        if (immediate !== undefined && immediate !== null) { resolve(immediate); return }
+        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') { resolve(undefined); return }
+        let done = false
+        let timer
+        const finish = value => {
+          if (done) return
+          done = true
+          observer.disconnect()
+          clearTimeout(timer)
+          resolve(value)
+        }
+        const observer = new MutationObserver(() => {
+          const found = predicate()
+          if (found !== undefined && found !== null) finish(found)
+        })
+        observer.observe(document.documentElement, { childList: true, subtree: true })
+        timer = setTimeout(() => finish(undefined), timeoutMs)
+      })
+    }
+    function ptSettingsDialog() {
+      return document.querySelector('[data-shortcut-modal="settings"]') || undefined
+    }
+    async function ptOpenKeySettings() {
+      if (typeof document === 'undefined') return false
+      let dialog = ptSettingsDialog()
+      if (dialog === undefined) {
+        const direct = [...document.querySelectorAll('button[aria-haspopup="dialog"]')].find(button => {
+          const label = (button.getAttribute('aria-label') || '').trim()
+          return (label === '设置' || label === 'Settings') && button.getClientRects().length > 0
+        })
+        if (direct !== undefined) {
+          direct.click()
+          dialog = await ptWaitForDom(ptSettingsDialog, 1400)
+        }
+      }
+      if (dialog === undefined) {
+        const account = [...document.querySelectorAll('button[aria-haspopup="menu"]')].find(button => {
+          const label = (button.getAttribute('aria-label') || '').trim()
+          return label === '账号菜单' || label === 'Account menu'
+        })
+        if (account !== undefined) {
+          const wasOpen = account.getAttribute('aria-expanded') === 'true'
+          if (!wasOpen) account.click()
+          const item = await ptWaitForDom(() => {
+            for (const menu of document.querySelectorAll('[role="menu"]')) {
+              for (const button of menu.querySelectorAll('button[role="menuitem"]')) {
+                const text = (button.innerText || '').replace(/\s+/g, ' ').trim()
+                if (/^(设置|Settings)(\s|$)/.test(text)) return button
+              }
+            }
+            return undefined
+          }, 1000)
+          if (item !== undefined) {
+            item.click()
+            dialog = await ptWaitForDom(ptSettingsDialog, 1800)
+          }
+          if (dialog === undefined && !wasOpen && account.getAttribute('aria-expanded') === 'true') account.click()
+        }
+      }
+      if (dialog === undefined) return false
+      const section = await ptWaitForDom(() => {
+        for (const button of dialog.querySelectorAll('button')) {
+          const text = (button.innerText || '').replace(/\s+/g, ' ').trim()
+          if (PT_KEY_SETTINGS_LABELS.includes(text)) return button
+        }
+        return undefined
+      }, 1000)
+      if (section === undefined) return false
+      section.click()
+      const input = await ptWaitForDom(() => dialog.querySelector('#ftshare-api-key') || undefined, 1600)
+      if (input === undefined || input === null) return false
+      // Switching sections re-renders the settings shell and its automatic
+      // focus effect claims the clicked nav button just after our first focus.
+      // Wait for that commit, then retry until focus is actually on the input.
+      for (const delay of [180, 120, 160]) {
+        await new Promise(resolve => setTimeout(resolve, delay))
+        const target = dialog.querySelector('#ftshare-api-key')
+        if (!target) continue
+        if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        target.focus({ preventScroll: true })
+        if (document.activeElement === target) return true
+      }
+      return false
+    }
+
+    /** Collapsed Key entry: the same compact blue chip the watchlist leaves in its toolbar. */
+    function KeyGuideChip({ state }) {
+      const collapsed = useKeyGuideCollapsed(state)
+      if (state !== 'key-required' || !collapsed) return null
+      return h('button', {
+        type: 'button',
+        className: 'pt-key-chip',
+        title: '打开 FtShare Key 引导',
+        'aria-label': '打开 FtShare Key 引导',
+        onClick: () => setKeyGuideCollapsed(false),
+      }, h(KeyGlyph), '获取 FtShare Key')
     }
 
     /** Respect the OS motion preference for every height reveal. */
@@ -231,18 +334,84 @@
     }
 
     /**
-     * Configuration-only banner: no data service, no key, or an unusable key.
+     * Unified FtShare Key guide card (same visual as the watchlist workbench).
+     *
+     * The primary action is the FT brand pill that used to sit permanently in
+     * the paper header. The secondary action opens DSH settings with a real
+     * click; only a failed jump reveals the grey path hint.
+     */
+    function KeyGuideCard() {
+      const [settingsFailed, setSettingsFailed] = useState(false)
+      const [openingSettings, setOpeningSettings] = useState(false)
+      const alive = useRef(true)
+      useEffect(() => () => { alive.current = false }, [])
+      const openSettings = () => {
+        if (openingSettings) return
+        setOpeningSettings(true)
+        setSettingsFailed(false)
+        void ptOpenKeySettings().then(ok => {
+          if (!alive.current) return
+          setOpeningSettings(false)
+          if (!ok) setSettingsFailed(true)
+        })
+      }
+      return h('div', { className: 'pt-key-card', role: 'note', 'aria-label': '获取 FtShare Key' },
+        h('button', {
+          type: 'button',
+          className: 'pt-key-card-close',
+          title: '稍后',
+          'aria-label': '稍后，收起引导',
+          onClick: () => setKeyGuideCollapsed(true),
+        }, '×'),
+        h('div', { className: 'pt-key-card-body' },
+          h('span', { className: 'pt-key-card-icon', 'aria-hidden': 'true' }, h(KeyGlyph)),
+          h('div', { className: 'pt-key-card-main' },
+            h('p', { className: 'pt-key-lead' }, KEY_GUIDE_LEAD),
+            h('div', { className: 'pt-key-card-actions' },
+              h('a', {
+                className: 'pt-key-cta',
+                href: FTSHARE_KEY_APPLY_URL,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                'aria-label': '获取 FtShare Key，在新页面打开',
+              },
+                h(FtBrandMark),
+                h('span', { className: 'pt-key-swap', 'aria-hidden': 'true' },
+                  h('span', { className: 'pt-key-idle' }, '获取 FtShare Key'),
+                  h('span', { className: 'pt-key-hover' }, KEY_GUIDE_SLOGAN)),
+                h('svg', {
+                  className: 'pt-key-arrow', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                  strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+                }, h('path', { d: 'M7 17 17 7M7 7h10v10' }))),
+              h('button', {
+                type: 'button',
+                className: 'pt-key-settings',
+                disabled: openingSettings,
+                'aria-busy': openingSettings ? 'true' : undefined,
+                onClick: openSettings,
+              }, h(SettingsGearGlyph), '已有 Key？打开设置')),
+            settingsFailed
+              ? h('p', { className: 'pt-key-hint', role: 'status' }, KEY_GUIDE_HINT)
+              : null)))
+    }
+
+    /**
+     * Configuration-only feedback. A missing Key (`key-required`) uses the
+     * unified blue Key guide card above; the quieter generic banners remain for
+     * no data service, an unusable Key or an old host's `free` state.
      *
      * These states come from the settings probe rather than from a quote
-     * failure, so the banner appears when the user changes something and never
-     * flickers on a poll. Dismissal is remembered per reason: the banner is a
-     * first-run hint, not a permanent nag. It still eases in and out, because it
-     * is the one block that may legitimately enter the flow.
+     * failure, so they appear when the user changes something and never flicker
+     * on a poll. Generic banner dismissal is remembered per reason; the Key
+     * card only collapses for this run and leaves a small chip in the header.
      */
     function DataBanner({ status }) {
-      const model = bannerModel(status)
+      const keyRequired = status?.state === 'key-required'
+      const keyCollapsed = useKeyGuideCollapsed(status?.state)
+      const model = keyRequired ? null : bannerModel(status)
       const [dismissed, setDismissed] = useState(readBannerDismissal)
       const box = useRef(null)
+      if (keyRequired) return keyCollapsed ? null : h(KeyGuideCard)
       if (model === null || model.id === dismissed) return null
       const dismiss = () => {
         const remember = () => {

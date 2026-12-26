@@ -1,9 +1,9 @@
 /**
  * Data-source state for the panel header.
  *
- * The panel must be able to say which of four worlds it is in — key configured,
- * anonymous free tier, no FTShare service at all, or a key that cannot be used
- * — without reading the key itself. This module only calls the settings
+ * The panel must be able to say which world it is in — key configured,
+ * Key required, no FTShare service at all, or a key that cannot be used —
+ * without reading the key itself. This module only calls the settings
  * service's `describe()` (configured flag, source, last validation); it never
  * resolves the secret, never writes settings and never goes upstream.
  * @module @dsh-ft/dsh-fft-paper-trading/service/data-source
@@ -65,8 +65,9 @@ export async function probeDataSource(input: DataSourceProbeInput): Promise<Data
     if (described === undefined) {
       status = { state: 'invalid', message: '无法读取 FtShare Key 状态' }
     } else if (described.configured !== true) {
-      // New settings hosts expose whether local temporary access is still
-      // available. Older hosts omit `access`: keep the historical free state.
+      // Current settings hosts report that no saved Key means no access.
+      // Older hosts omit `access`: keep their historical free state for
+      // backwards compatibility only.
       const access = asRecord(described.access)
       status = access?.freeRunAvailable === false ? { state: 'key-required' } : { state: 'free' }
     } else {

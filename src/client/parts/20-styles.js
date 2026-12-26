@@ -48,58 +48,103 @@
         padding-bottom:8px; border-bottom:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.12)); }
       .pt-title { font-size:16px; font-weight:500; letter-spacing:-.01em; margin:0; }
       .pt-sub { color:var(--dsw-alias-label-secondary, #49525f); font-size:12px; margin-top:2px; }
-      /* The header's right column stacks the brand entry above the account
-         controls. The entry is the only outbound marketing link in the panel,
-         so it stays a quiet outline until hovered: its blue-violet gradient and
-         the slogan appear only under the pointer (or keyboard focus). */
+      /* The header's right column stacks the data-source context above the
+         account controls. There is no permanent brand pill here anymore: the
+         FT pill now lives inside the Key guide card as its primary action. */
       .pt-head-right { display:flex; flex-direction:column; align-items:flex-end; gap:6px; }
-      /* The data-source state is page context, not an action: it shares the
-         top line with the brand entry, so the row below stays pure controls. */
       .pt-topline { display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:flex-end; }
-      .pt-brand-pill { position:relative; display:inline-flex; align-items:center; gap:7px; flex:0 0 auto;
+      /* FtShare Key guidance: identical blue card to the watchlist workbench.
+         Blue is reserved for Key guidance; trading controls keep their orange. */
+      .pt-key-card, .pt-key-chip {
+        --pt-key-blue:light-dark(#3565eb,#6f96ff); --pt-key-blue-soft:light-dark(#eef3ff,#182238);
+        --pt-key-blue-soft-deep:light-dark(#dce7ff,#213050); --pt-key-blue-border:light-dark(#c3d3ff,#344a78);
+        --pt-key-blue-ink:light-dark(#ffffff,#0d1730); }
+      .pt-key-card { position:relative; align-self:stretch; width:100%; box-sizing:border-box;
+        isolation:isolate; overflow:hidden; margin:4px 0 3px; padding:16px 18px 14px;
+        border:1px solid var(--pt-key-blue-border); border-radius:12px;
+        background:radial-gradient(120% 150% at 100% 0%, color-mix(in srgb, var(--pt-key-blue) 17%, transparent) 0%, transparent 58%),
+          linear-gradient(148deg, var(--pt-key-blue-soft) 0%, color-mix(in srgb, var(--pt-key-blue-soft) 52%, var(--dsw-alias-bg-layer-1, #ffffff)) 100%);
+        box-shadow:inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent), 0 10px 24px -20px color-mix(in srgb, var(--pt-key-blue) 68%, transparent);
+        animation:pt-key-rise .22s ease both; }
+      .pt-key-card::after { content:""; position:absolute; z-index:-1; right:-46px; top:-52px; width:148px; height:148px;
+        border-radius:50%; border:1px solid color-mix(in srgb, var(--pt-key-blue) 24%, transparent);
+        box-shadow:0 0 0 18px color-mix(in srgb, var(--pt-key-blue) 5%, transparent), 0 0 0 37px color-mix(in srgb, var(--pt-key-blue) 3.5%, transparent);
+        pointer-events:none; }
+      .pt-key-card-body { display:flex; align-items:center; gap:11px; padding-right:20px; }
+      .pt-key-card-icon { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px;
+        border-radius:10px; background:linear-gradient(145deg, color-mix(in srgb, var(--pt-key-blue) 82%, #9bb8ff) 0%, var(--pt-key-blue) 100%);
+        color:var(--pt-key-blue-ink); box-shadow:0 6px 16px -6px color-mix(in srgb, var(--pt-key-blue) 72%, transparent); }
+      .pt-key-glyph { width:19px; height:19px; display:block; }
+      .pt-key-card-main { flex:1 1 auto; min-width:0; }
+      .pt-key-lead { margin:0; color:var(--dsw-alias-label-primary, #1f2329); font-size:15.5px; font-weight:600; line-height:1.5;
+        letter-spacing:-.005em; word-break:keep-all; overflow-wrap:anywhere; }
+      .pt-key-card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 9px; margin-top:12px; }
+      /* The FT brand pill moved out of the header and into this card. Its idle
+         outline, blue-violet hover gradient and sliding slogan are unchanged. */
+      .pt-key-cta { position:relative; display:inline-flex; align-items:center; gap:7px; flex:0 0 auto;
         max-width:100%; padding:4px 12px 4px 9px; border-radius:999px; overflow:hidden;
         border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18));
         background:transparent; color:var(--dsw-alias-label-secondary, #49525f);
-        font-size:12px; font-weight:500; line-height:normal; text-decoration:none;
+        font:inherit; font-size:12px; font-weight:500; line-height:normal; text-decoration:none; white-space:nowrap; cursor:pointer;
         transition:color .24s ease, border-color .24s ease, box-shadow .24s ease; }
-      .pt-brand-pill::before { content:""; position:absolute; inset:0; z-index:0; opacity:0;
+      .pt-key-cta::before { content:""; position:absolute; inset:0; z-index:0; opacity:0;
         background:linear-gradient(120deg, #3b6bff 0%, #6a5cff 50%, #9a5cff 100%);
         transition:opacity .24s ease; }
-      .pt-brand-pill:hover, .pt-brand-pill:focus-visible { color:#ffffff; border-color:transparent;
+      .pt-key-cta:hover, .pt-key-cta:focus-visible { color:#ffffff; border-color:transparent;
         box-shadow:0 2px 14px -4px rgba(88,92,255,.55); outline:none; }
-      .pt-brand-pill:hover::before, .pt-brand-pill:focus-visible::before { opacity:1; }
-      .pt-brand-mark { width:16px; height:16px; flex:0 0 auto; position:relative; z-index:1;
+      .pt-key-cta:hover::before, .pt-key-cta:focus-visible::before { opacity:1; }
+      .pt-key-mark { width:16px; height:16px; flex:0 0 auto; position:relative; z-index:1;
         opacity:.78; transition:filter .24s ease, opacity .24s ease; }
-      .pt-brand-pill:hover .pt-brand-mark, .pt-brand-pill:focus-visible .pt-brand-mark {
+      .pt-key-cta:hover .pt-key-mark, .pt-key-cta:focus-visible .pt-key-mark {
         filter:brightness(0) invert(1); opacity:.95; }
       /* One grid cell for both labels keeps the pill from resizing as the copy
          flips; the taller line is 18px, which also clips the sliding label. */
-      .pt-brand-swap { display:inline-grid; position:relative; z-index:1; overflow:hidden;
+      .pt-key-swap { display:inline-grid; position:relative; z-index:1; overflow:hidden;
         height:18px; align-items:center; }
-      .pt-brand-swap > span { grid-area:1/1; white-space:nowrap;
+      .pt-key-swap > span { grid-area:1/1; white-space:nowrap;
         transition:transform .34s cubic-bezier(.22,.61,.36,1), opacity .18s ease; }
-      .pt-brand-idle { transform:translateY(0); }
-      .pt-brand-hover { transform:translateY(100%); }
-      .pt-brand-pill:hover .pt-brand-idle, .pt-brand-pill:focus-visible .pt-brand-idle {
+      .pt-key-idle { transform:translateY(0); }
+      .pt-key-hover { transform:translateY(100%); }
+      .pt-key-cta:hover .pt-key-idle, .pt-key-cta:focus-visible .pt-key-idle {
         transform:translateY(-100%); opacity:0; }
-      .pt-brand-pill:hover .pt-brand-hover, .pt-brand-pill:focus-visible .pt-brand-hover {
+      .pt-key-cta:hover .pt-key-hover, .pt-key-cta:focus-visible .pt-key-hover {
         transform:translateY(0); }
-      .pt-brand-arrow { width:11px; height:11px; flex:0 0 auto; position:relative; z-index:1;
+      .pt-key-arrow { width:11px; height:11px; flex:0 0 auto; position:relative; z-index:1; display:block;
         transition:transform .24s ease; }
-      .pt-brand-pill:hover .pt-brand-arrow, .pt-brand-pill:focus-visible .pt-brand-arrow {
+      .pt-key-cta:hover .pt-key-arrow, .pt-key-cta:focus-visible .pt-key-arrow {
         transform:translate(1px, -1px); }
+      .pt-key-settings { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:5px 9px;
+        border:0.5px solid var(--dsw-alias-border-l2, rgba(45,49,66,.18)); border-radius:4px; background:transparent;
+        color:var(--dsw-alias-label-primary, #1f2329); font:inherit; font-size:12px; line-height:1.5; white-space:nowrap; cursor:pointer;
+        transition:border-color .16s ease, color .16s ease, background-color .16s ease; }
+      .pt-key-settings:hover { border-color:var(--pt-key-blue); background:color-mix(in srgb, var(--pt-key-blue) 7%, transparent); }
+      .pt-key-settings:disabled { opacity:.6; cursor:default; }
+      .pt-key-gear { width:12px; height:12px; flex:0 0 auto; display:block; }
+      .pt-key-hint { flex:1 1 100%; margin:0; color:var(--dsw-alias-label-tertiary, #8b93a1); font-size:11px; line-height:1.55; }
+      .pt-key-card-close { position:absolute; top:8px; right:8px; z-index:2; display:inline-flex; align-items:center; justify-content:center;
+        width:22px; height:22px; padding:0; border:0; border-radius:5px; background:transparent;
+        color:var(--dsw-alias-label-tertiary, #8b93a1); font:inherit; font-size:15px; line-height:1; cursor:pointer;
+        transition:background-color .16s ease, color .16s ease; }
+      .pt-key-card-close:hover { background:color-mix(in srgb, var(--pt-key-blue) 9%, transparent); color:var(--dsw-alias-label-primary, #1f2329); }
+      /* Collapsed state: the same compact blue entry as the watchlist toolbar. */
+      .pt-key-chip { flex:0 0 auto; display:inline-flex; align-items:center; gap:4px; padding:3px 8px 3px 6px;
+        border:0.5px solid var(--pt-key-blue-border); border-radius:4px; background:var(--pt-key-blue-soft);
+        color:var(--pt-key-blue); font:inherit; font-size:11.5px; font-weight:500; line-height:1.5; white-space:nowrap; cursor:pointer;
+        transition:border-color .16s ease, background-color .16s ease; }
+      .pt-key-chip:hover { border-color:var(--pt-key-blue); background:var(--pt-key-blue-soft-deep); }
+      .pt-key-chip .pt-key-glyph { width:13px; height:13px; flex:0 0 auto; }
+      .pt-key-settings:focus-visible, .pt-key-card-close:focus-visible, .pt-key-chip:focus-visible {
+        outline:2px solid color-mix(in srgb, var(--pt-key-blue) 62%, var(--dsw-alias-label-primary, #1f2329)); outline-offset:2px; }
+      @keyframes pt-key-rise { from { opacity:0; transform:translateY(-3px); } to { opacity:1; transform:none; } }
       @media (prefers-reduced-motion: reduce) {
-        .pt-brand-swap > span { transform:none !important; transition:opacity .01ms linear; }
-        .pt-brand-idle { opacity:1; }
-        .pt-brand-hover { opacity:0; }
-        .pt-brand-pill:hover .pt-brand-idle, .pt-brand-pill:focus-visible .pt-brand-idle { opacity:0; }
-        .pt-brand-pill:hover .pt-brand-hover, .pt-brand-pill:focus-visible .pt-brand-hover { opacity:1; }
-        .pt-brand-arrow, .pt-brand-mark, .pt-brand-pill, .pt-brand-pill::before { transition-duration:.01ms; }
+        .pt-key-card { animation:none; }
+        .pt-key-swap > span { transform:none !important; transition:opacity .01ms linear; }
+        .pt-key-idle { opacity:1; }
+        .pt-key-hover { opacity:0; }
+        .pt-key-cta:hover .pt-key-idle, .pt-key-cta:focus-visible .pt-key-idle { opacity:0; }
+        .pt-key-cta:hover .pt-key-hover, .pt-key-cta:focus-visible .pt-key-hover { opacity:1; }
+        .pt-key-arrow, .pt-key-mark, .pt-key-cta, .pt-key-cta::before { transition-duration:.01ms; }
       }
-      /* The badge has no padding of its own and inherits the 1.5 line-height,
-         while a button keeps the UA's smaller normal line-height; bottom
-         alignment would lift the badge text away from the button labels. Sit on
-         the row's centre line instead, the same one the padded buttons use. */
       .pt-source-wrap { position:relative; display:inline-flex; align-items:center; }
       .pt-source { display:inline-flex; align-items:center; gap:5px; font-size:12px;
         align-self:center; color:var(--dsw-alias-label-secondary, #49525f); white-space:nowrap;

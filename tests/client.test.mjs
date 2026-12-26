@@ -431,30 +431,68 @@ test('browser bundle: a manual name fill is offered only when a name is missing'
   assert.match(source, /±\$\{Math\.round\(preview\.priceLimit\.ratio \* 100\)\}%/)
 })
 
-test('browser bundle: the header carries the FTShare brand entry', () => {
-  assert.ok(source.includes("const BRAND_LANDING_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
-  assert.ok(source.includes("const BRAND_IDLE_COPY = '即刻体验 FtShare'"))
-  assert.ok(source.includes("const BRAND_APPLY_COPY = '获取 FtShare Key'"))
-  assert.ok(source.includes("const BRAND_HOVER_COPY = '有智能的金融数据'"))
-  assert.match(source, /function BrandMark\(\)/)
-  assert.match(source, /function BrandPill\(\{ state \}\)/)
-  // No key (or a rejected one) turns the entry into the way to get one.
-  assert.match(source, /const BRAND_APPLY_STATES = new Set\(\['free', 'key-required', 'invalid'\]\)/)
-  assert.match(source, /const idle = BRAND_APPLY_STATES\.has\(state\) \? BRAND_APPLY_COPY : BRAND_IDLE_COPY/)
-  // The accessible name stays the visible copy even while the hover label flips.
-  assert.match(source, /'aria-label': idle/)
-  // Idle is a quiet outline: the gradient only shows under hover / focus.
-  assert.match(source, /\.pt-brand-pill::before \{[^}]*opacity:0/)
-  assert.match(source, /\.pt-brand-pill:hover::before, \.pt-brand-pill:focus-visible::before \{ opacity:1; \}/)
-  // Both labels share one grid cell, so the pill never resizes between them.
-  assert.match(source, /\.pt-brand-swap \{ display:inline-grid/)
-  assert.match(source, /\.pt-brand-hover \{ transform:translateY\(100%\)/)
-  // Both dashboards mount the entry above the account controls, on the same
-  // line as the data-source badge.
-  assert.equal(source.match(/h\(BrandPill, \{ state: dataSource\?\.state \}\)/g).length, 2)
+test('browser bundle: the FT brand pill moves into the unified Key guide card', () => {
+  assert.ok(source.includes("const FTSHARE_KEY_APPLY_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'"))
+  assert.ok(source.includes("const KEY_GUIDE_LEAD = '免费获取 FtShare Key 即可使用'"))
+  assert.ok(source.includes("const KEY_GUIDE_SLOGAN = '有智能的金融数据'"))
+  assert.ok(source.includes("const KEY_GUIDE_HINT = '请在右下角「设置 → 金融终端 」配置'"))
+  assert.match(source, /function FtBrandMark\(\)/)
+  assert.match(source, /function KeyGuideCard\(\)/)
+  // The old header marketing entry is gone in every data-source state.
+  for (const gone of ['BrandPill', 'BRAND_APPLY_STATES', '即刻体验 FtShare', '.pt-brand-pill', '.pt-brand-swap']) {
+    assert.ok(!source.includes(gone), `old header brand entry must be removed: ${gone}`)
+  }
+  const card = sliceBetween('function KeyGuideCard()', 'function DataBanner({ status })')
+  assert.ok(card.includes("h('p', { className: 'pt-key-lead' }, KEY_GUIDE_LEAD)"))
+  assert.ok(card.includes("className: 'pt-key-cta'") && card.includes('href: FTSHARE_KEY_APPLY_URL'))
+  assert.ok(card.includes("target: '_blank'") && card.includes("rel: 'noopener noreferrer'"))
+  assert.ok(card.includes('h(FtBrandMark)'), 'the FT pill mark is the primary action')
+  assert.ok(card.includes("h('span', { className: 'pt-key-idle' }, '获取 FtShare Key')"))
+  assert.ok(card.includes("h('span', { className: 'pt-key-hover' }, KEY_GUIDE_SLOGAN)"))
+  assert.ok(card.includes("'已有 Key？打开设置'") && card.includes('onClick: openSettings'))
+  assert.ok(card.includes('settingsFailed') && card.includes("role: 'status'"), 'grey hint appears only after a failed settings jump')
+  assert.ok(card.includes('h(KeyGlyph)') && card.includes('h(SettingsGearGlyph)'))
+  assert.ok(card.includes('onClick: () => setKeyGuideCollapsed(true)'), '× collapses to the small blue chip')
+  // Pill: quiet outline at rest, gradient + slogan only on hover / focus.
+  assert.match(source, /\.pt-key-cta::before \{[^}]*opacity:0/)
+  assert.match(source, /background:linear-gradient\(120deg, #3b6bff 0%, #6a5cff 50%, #9a5cff 100%\)/)
+  assert.match(source, /\.pt-key-cta:hover::before, \.pt-key-cta:focus-visible::before \{ opacity:1; \}/)
+  assert.match(source, /\.pt-key-swap \{ display:inline-grid/)
+  assert.match(source, /\.pt-key-hover \{ transform:translateY\(100%\); \}/)
+  assert.match(source, /\.pt-key-card-body \{ display:flex; align-items:center; gap:11px; padding-right:20px; \}/)
+  // The paper panel is wider than the watchlist rail: the unified card spans its full content width.
+  assert.match(source, /\.pt-key-card \{ position:relative; align-self:stretch; width:100%; box-sizing:border-box;/)
+  assert.ok(!source.includes('width:min(100%, 520px)'), 'the guide card must not be capped at a fixed width')
+  // Both dashboards mount only the collapse-only chip above the controls.
+  assert.equal(source.match(/h\(KeyGuideChip, \{ state: dataSource\?\.state \}\)/g).length, 2)
   assert.equal(source.match(/className: 'pt-head-right'/g).length, 2)
   assert.equal(source.match(/className: 'pt-topline'/g).length, 2)
-  assert.match(source, /h\('div', \{ className: 'pt-topline' \},\n\s*h\(DataSourceBadge, \{ status: dataSource, onRetry: refreshAll \}\),/)
+  assert.match(source, /h\('div', \{ className: 'pt-topline' \},\n\s*h\(DataSourceBadge, \{ status: dataSource, onRetry: refreshAll \}\),\n\s*h\(KeyGuideChip, \{ state: dataSource\?\.state \}\),/)
+})
+
+test('browser bundle: Key guide bridge opens settings by real clicks and never writes a Key', () => {
+  const bridge = sliceBetween('const PT_KEY_SETTINGS_LABELS', 'function KeyGuideChip')
+  assert.ok(bridge.includes("querySelectorAll('button[aria-haspopup=\"dialog\"]')"), 'direct settings trigger first')
+  assert.ok(bridge.includes("label === '账号菜单' || label === 'Account menu'"), 'signed-in and signed-out account launcher')
+  assert.ok(bridge.includes("menu.querySelectorAll('button[role=\"menuitem\"]')"), 'settings item inside the account menu')
+  assert.ok(bridge.includes("[data-shortcut-modal=\"settings\"]"), 'settings dialog')
+  assert.ok(bridge.includes("['金融终端', 'FT Terminal']"), 'both localized section labels')
+  assert.ok(bridge.includes("dialog.querySelector('#ftshare-api-key')"), 'existing Key input')
+  assert.ok(bridge.includes('if (document.activeElement === target) return true'), 'only a landed focus counts as success')
+  assert.ok(bridge.includes('for (const delay of [180, 120, 160])'), 'retries after the settings shell automatic focus effect')
+  assert.ok(!bridge.includes('return document.activeElement === input'), 'never reports success before a retry lands')
+  assert.ok(bridge.includes('if (dialog === undefined) return false'), 'failure returns false so the hint can show')
+  assert.ok(!bridge.includes('setNativeValue') && !bridge.includes('localStorage'), 'bridge never writes a Key or setting')
+})
+
+test('browser bundle: Key guide chip matches the watchlist compact entry', () => {
+  const chip = sliceBetween('function KeyGuideChip', 'function DataBanner')
+  assert.ok(chip.includes("if (state !== 'key-required' || !collapsed) return null"), 'no header entry in normal or configured states')
+  assert.ok(chip.includes("className: 'pt-key-chip'") && chip.includes('onClick: () => setKeyGuideCollapsed(false)'))
+  assert.ok(chip.includes("h(KeyGlyph), '获取 FtShare Key'"))
+  assert.match(source, /\.pt-key-chip \{ flex:0 0 auto; display:inline-flex; align-items:center; gap:4px;/)
+  assert.ok(source.includes('--pt-key-blue-soft:light-dark(#eef3ff,#182238)') || source.includes('--pt-key-blue:light-dark(#3565eb,#6f96ff)'))
+  assert.ok(source.includes('let keyGuideCollapsed = false'), 'collapse is remembered for this run only, not localStorage')
 })
 
 test('browser bundle: a degraded trading calendar is visible in the header', () => {
@@ -474,9 +512,11 @@ test('browser bundle: banners carry configuration only, failures live on the bad
   // and move the page. Slice the function body and prove the field is absent.
   const banner = sliceBetween('function bannerModel', 'const DATA_SOURCE_TONE')
   assert.ok(!banner.includes('problem'), 'bannerModel must not read status.problem')
-  for (const copy of ['行情数据服务未安装', '报价取日K收盘', '需要 FtShare Key', 'FtShare 数据源无法使用']) {
+  for (const copy of ['行情数据服务未安装', '报价取日K收盘', 'FtShare 数据源无法使用']) {
     assert.ok(banner.includes(copy), 'missing banner copy: ' + copy)
   }
+  assert.ok(!banner.includes('key-required'), 'a missing Key is handled by the unified blue guide card, not the old warn banner')
+  assert.match(source, /if \(keyRequired\) return keyCollapsed \? null : h\(KeyGuideCard\)/)
   // Failure copy moved to the card, which never enters the document flow.
   for (const copy of ['行情额度已用尽', '当前套餐未开通实时行情', '行情服务暂时不可用', '行情服务上游异常']) {
     assert.ok(source.includes(copy), 'missing card copy: ' + copy)
@@ -485,7 +525,7 @@ test('browser bundle: banners carry configuration only, failures live on the bad
   assert.ok(source.includes('额度用尽期间取不到报价，挂单不参与撮合'), 'quota must name the matching pause')
   // The banner names the settings section instead of linking out: the settings
   // card already carries the signup link, and a second URL drifts from it. The
-  // only outbound landing URL in the browser bundle is the header brand entry.
+  // only outbound landing URL in the browser bundle is the Key guide card's FT pill.
   assert.match(source, /const KEY_SETTINGS = '设置 → 金融终端'/)
   assert.equal(source.split('ftai.chat').length - 1, 1, 'the banner must not carry its own signup URL')
   assert.ok(!source.includes('获取 API Key'), 'no external-link action in the banner')

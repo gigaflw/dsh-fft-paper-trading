@@ -562,7 +562,7 @@
           h('div', { className: 'pt-head-right' },
             h('div', { className: 'pt-topline' },
               h(DataSourceBadge, { status: dataSource, onRetry: refreshAll }),
-              h(BrandPill, { state: dataSource?.state }),
+              h(KeyGuideChip, { state: dataSource?.state }),
             ),
             h('div', { className: 'pt-row' },
               accountSwitch,

@@ -232,13 +232,6 @@
           detail: `${reason}。在 ${KEY_SETTINGS} 检查 FtShare Key。`,
         }
       }
-      if (status.state === 'key-required') {
-        return {
-          id: 'key-required', tone: 'warn',
-          title: '需要 FtShare Key',
-          detail: `请先配置 FtShare Key，配置后即可继续；入口在 ${KEY_SETTINGS}。`,
-        }
-      }
       if (status.state === 'free') {
         return {
           id: 'no-key', tone: 'info',
