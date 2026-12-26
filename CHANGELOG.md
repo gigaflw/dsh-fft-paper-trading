@@ -4,6 +4,20 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.14.1] - 2026-12-26
+
+模拟盘无 Key 时改用与自选同款的蓝色引导卡：FT 品牌胶囊作为卡片第一按钮，悬停或聚焦时亮起蓝紫渐变并翻为「有智能的金融数据」；第二按钮可直接打开金融终端设置，跳转失败时才显示文字路径。页头不再常驻品牌胶囊，点 × 收起后只保留获取 Key 的小入口。共享底座依赖下界升至 settings 0.8.8 与 ftshare 0.4.13。
+
+### Changed
+
+- 模拟盘无 Key 时改用同宽蓝色引导卡，支持一键打开设置
+- 模拟盘右上角不再常驻品牌胶囊，× 收起后才出现获取 Key 小入口
+
+### Components
+
+- `@dsh-ft/dsh-fft-paper-trading`：`0.14.0` → `0.14.1`
+- `superkline`：`0.9.0`（不变）
+
 ## [0.14.0] - 2026-12-24
 
 期货模拟盘支持独立多账户与历史手续费重算，持仓展示中文合约名、市值与按交易所参数计收的手续费；股票持仓浮盈亏改为含息口径并新增市值列，持仓页补充除息提示并自动补记迟到的现金分红。
@@ -555,3 +569,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.13.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.0...v0.13.1
 [0.13.2]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.1...v0.13.2
 [0.14.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.2...v0.14.0
+[0.14.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.14.0...v0.14.1
