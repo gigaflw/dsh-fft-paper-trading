@@ -3,8 +3,8 @@ name: publish
 # A release is cut by pushing the release tag: this workflow builds the
 # self-contained tarball from the tagged tree, runs the tests, publishes to npm
 # through OIDC trusted publishing (no token), and creates the GitHub Release
-# with that exact tarball and its checksum. The internal GitLab package is not
-# touched here; it stays a manual, local channel.
+# with that exact tarball and its checksum. The legacy GitLab channel is retired;
+# this workflow is the only release path.
 
 on:
   push:

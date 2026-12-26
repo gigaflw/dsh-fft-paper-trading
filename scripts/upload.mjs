@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Publish one release artifact to the distribution channels.
+ * Publish one release artifact to GitHub Release or npm.
  *
  * The artifact is the self-contained tarball that `pnpm run pack:npm` archives
  * under `releases/`; its version comes from package.json. Every channel is
@@ -9,11 +9,9 @@
  * Re-packing the same version is not supported — bump the version instead.
  *
  * Usage:
- *   node scripts/upload.mjs --gitlab [--github] [--npm] [options]
+ *   node scripts/upload.mjs [--github] [--npm] [options]
  *
  * Channels:
- *   --gitlab   GitLab Generic Package Registry upload + Release asset link.
- *              Reads GITLAB_URL and GITLAB_TOKEN from the repository `.env`.
  *   --github   GitHub Release asset (creates the release as a draft when it is
  *              missing, uploads, then publishes it). Uses the `gh` CLI and the
  *              `github` git remote.
@@ -35,7 +33,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve, basename } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptPath = fileURLToPath(import.meta.url)
@@ -64,16 +62,6 @@ const run = (command, args, options = {}) => {
 }
 const capture = (command, args) => run(command, args).stdout.trim()
 
-/** KEY=value lines from the repository `.env`, without overriding the environment. */
-const loadDotEnv = () => {
-  const path = join(repoRoot, '.env')
-  if (!existsSync(path)) return
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const match = /^([A-Za-z0-9_]+)=(.*)$/u.exec(line.trim())
-    if (match !== null && process.env[match[1]] === undefined) process.env[match[1]] = match[2]
-  }
-}
-
 /** `owner/repo` of a git remote, or undefined when it is not configured. */
 const remoteRepo = name => {
   try {
@@ -101,102 +89,6 @@ const notesPath = (tag, version, custom, artifact) => {
   ], { encoding: 'utf8' })
   writeFileSync(path, notes)
   return path
-}
-
-/** Read one GitLab API path; returns status and parsed body. */
-const gitlabApi = async (base, token, path, init = {}) => {
-  const response = await fetch(`${base}/api/v4${path}`, {
-    ...init,
-    headers: { 'PRIVATE-TOKEN': token, ...(init.headers ?? {}) },
-  })
-  const text = await response.text()
-  let body
-  try { body = text === '' ? undefined : JSON.parse(text) } catch { body = text }
-  return { status: response.status, body }
-}
-const encodeProject = project => encodeURIComponent(project)
-
-const uploadGitlab = async ({ file, version, tag, notes, dryRun }) => {
-  const base = (process.env.GITLAB_URL ?? '').replace(/\/+$/u, '')
-  const token = process.env.GITLAB_TOKEN
-  const project = process.env.GITLAB_PROJECT ?? remoteRepo('gitlab')
-  const missing = [
-    base === '' ? 'GITLAB_URL' : undefined,
-    token === undefined || token === '' ? 'GITLAB_TOKEN' : undefined,
-    project === undefined ? 'GITLAB_PROJECT（或仓库的 gitlab remote）' : undefined,
-  ].filter(Boolean)
-  if (missing.length > 0) fail(`missing ${missing.join(', ')}; put them in the repository .env`)
-
-  const key = encodeProject(project)
-  const name = basename(file)
-  const suffix = `-${version}.tgz`
-  if (!name.endsWith(suffix)) fail(`${name} does not carry version ${version}`)
-  const packageName = name.slice(0, -suffix.length)
-  const uploadPath = `/projects/${key}/packages/generic/${encodeURIComponent(packageName)}/${encodeURIComponent(version)}/${encodeURIComponent(name)}`
-  if (dryRun) {
-    console.log(`[gitlab] would upload ${file} -> ${packageName}@${version}`)
-    console.log(`[gitlab] would ensure release ${tag} and its asset link`)
-    return
-  }
-
-  const release = await gitlabApi(base, token, `/projects/${key}/releases/${encodeURIComponent(tag)}`)
-  if (release.status === 404) {
-    const created = await gitlabApi(base, token, `/projects/${key}/releases`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: tag, tag_name: tag, description: notes }),
-    })
-    if (created.status >= 300) fail(`gitlab release creation failed: ${created.status} ${JSON.stringify(created.body)}`)
-    console.log(`[gitlab] release ${tag} created`)
-  } else if (release.status >= 300) {
-    fail(`gitlab release lookup failed: ${release.status}`)
-  }
-
-  const lookupPackages = async () => gitlabApi(base, token, `/projects/${key}/packages?package_type=generic&per_page=100`)
-  const existing = async () => {
-    const packages = await lookupPackages()
-    if (packages.status >= 300) fail(`gitlab package lookup failed: ${packages.status}`)
-    const found = (Array.isArray(packages.body) ? packages.body : []).find(entry => entry.name === packageName && entry.version === version)
-    if (found === undefined) return undefined
-    const files = await gitlabApi(base, token, `/projects/${key}/packages/${found.id}/package_files?per_page=100`)
-    if (files.status >= 300) fail(`gitlab package file lookup failed: ${files.status}`)
-    const fileEntry = (Array.isArray(files.body) ? files.body : []).find(entry => entry.file_name === name)
-    return fileEntry === undefined ? undefined : { package: found, file: fileEntry }
-  }
-
-  let published = await existing()
-  if (published === undefined) {
-    const upload = await gitlabApi(base, token, uploadPath, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: readFileSync(file),
-    })
-    if (upload.status >= 300) fail(`gitlab upload failed: ${upload.status} ${JSON.stringify(upload.body)}`)
-    published = await existing()
-    if (published === undefined) fail('gitlab upload finished but the package is not listed')
-    console.log(`[gitlab] uploaded ${name} -> ${packageName}@${version} (package ${published.package.id})`)
-  } else {
-    console.log(`[gitlab] ${packageName}@${version} already published, keeping it`)
-  }
-
-  const assetUrl = `${base}/${project}/-/package_files/${published.file.id}/download`
-  const current = await gitlabApi(base, token, `/projects/${key}/releases/${encodeURIComponent(tag)}`)
-  const links = current.body?.assets?.links ?? []
-  const sameName = links.find(link => link.name === name)
-  const linkBody = JSON.stringify({ name, url: assetUrl, link_type: 'package' })
-  const written = sameName === undefined
-    ? await gitlabApi(base, token, `/projects/${key}/releases/${encodeURIComponent(tag)}/assets/links`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: linkBody,
-      })
-    : await gitlabApi(base, token, `/projects/${key}/releases/${encodeURIComponent(tag)}/assets/links/${sameName.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: linkBody,
-      })
-  if (written.status >= 300) fail(`gitlab release asset link failed: ${written.status} ${JSON.stringify(written.body)}`)
-  console.log(`[gitlab] release ${tag} asset link ${sameName === undefined ? 'added' : 'updated'}: ${assetUrl}`)
 }
 
 const uploadGithub = ({ file, version, tag, notes, dryRun }) => {
@@ -242,8 +134,7 @@ const uploadNpm = ({ file, name, version, dryRun }) => {
   console.log(`[npm] ${name}@${version}: https://www.npmjs.com/package/${name}/v/${version}`)
 }
 
-const main = async () => {
-  loadDotEnv()
+const main = () => {
   const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
   const version = option('version', manifest.version)
   const tag = option('tag', `v${version}`)
@@ -252,18 +143,19 @@ const main = async () => {
   const notes = notesPath(tag, version, option('notes', undefined), file)
   const dryRun = flag('dry-run')
 
-  const channels = [flag('gitlab') ? 'gitlab' : undefined, flag('github') ? 'github' : undefined, flag('npm') ? 'npm' : undefined].filter(Boolean)
-  if (channels.length === 0) fail('pick at least one channel: --gitlab, --github or --npm')
+  const channels = [flag('github') ? 'github' : undefined, flag('npm') ? 'npm' : undefined].filter(Boolean)
+  if (channels.length === 0) fail('pick at least one channel: --github or --npm')
 
   console.log(`[upload] ${manifest.name}@${version}, artifact ${file}`)
   for (const channel of channels) {
-    if (channel === 'gitlab') await uploadGitlab({ file, version, tag, notes: readFileSync(notes, 'utf8'), dryRun })
     if (channel === 'github') uploadGithub({ file, version, tag, notes, dryRun })
     if (channel === 'npm') uploadNpm({ file, name: manifest.name, version, dryRun })
   }
 }
 
-main().catch((error) => {
+try {
+  main()
+} catch (error) {
   console.error(`upload: ${error instanceof Error ? error.message : String(error)}`)
   process.exitCode = 1
-})
+}
