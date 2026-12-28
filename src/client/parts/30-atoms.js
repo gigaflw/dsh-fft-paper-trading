@@ -6,6 +6,22 @@
       return h('label', { className: span ? 'pt-field pt-span-2' : 'pt-field' }, h('span', null, label), children)
     }
 
+    /**
+     * Forward lightweight usage events to the host, which batches them to its
+     * telemetry endpoint. Without a listener the dispatch is a harmless no-op;
+     * a failure here must never disturb the panel.
+     */
+    function emitTelemetry(event, props = {}) {
+      try {
+        if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+        const EventCtor = typeof CustomEvent === 'function' ? CustomEvent : window.CustomEvent
+        if (typeof EventCtor !== 'function') return
+        window.dispatchEvent(new EventCtor('dsh-ft:telemetry', { detail: { event, props } }))
+      } catch {
+        // Telemetry is best-effort and stays silent.
+      }
+    }
+
     /** Resolve a free FtShare Key. The pill lives inside the Key guide card now; the header no longer carries it. */
     const FTSHARE_KEY_APPLY_URL = 'https://ftai.chat/?utm_source=dsh-fft&utm_medium=AI&utm_campaign=dsh'
     const KEY_GUIDE_LEAD = '免费获取 FtShare Key 即可使用'
@@ -345,6 +361,9 @@
       const [openingSettings, setOpeningSettings] = useState(false)
       const alive = useRef(true)
       useEffect(() => () => { alive.current = false }, [])
+      useEffect(() => {
+        emitTelemetry('key_guide_shown', { entry: 'paper' })
+      }, [])
       const openSettings = () => {
         if (openingSettings) return
         setOpeningSettings(true)
@@ -374,6 +393,7 @@
                 target: '_blank',
                 rel: 'noopener noreferrer',
                 'aria-label': '获取 FtShare Key，在新页面打开',
+                onClick: () => emitTelemetry('key_apply_click', { entry: 'paper' }),
               },
                 h(FtBrandMark),
                 h('span', { className: 'pt-key-swap', 'aria-hidden': 'true' },

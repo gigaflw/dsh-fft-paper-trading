@@ -43,6 +43,7 @@ import { createPaperRoute, type HostConnectionLike } from './service/route.js'
 import { createPaperRpcHandler, type PaperRpcHandler, type PaperRpcResolver } from './service/rpc.js'
 import { PaperScheduler } from './service/scheduler.js'
 import { probeDataSource, type FtshareSettingsLike } from './service/data-source.js'
+import { telemetryFromContext, withPaperRouteTelemetry, withPaperToolTelemetry } from './telemetry.js'
 import { AccountNotes } from './store/notes.js'
 import { AccountRegistry, DEFAULT_TICK_MS } from './store/accounts.js'
 import { AccountRepo } from './store/repo.js'
@@ -102,6 +103,9 @@ export interface ApplyOptions {
  */
 export function apply(ctx: Context, options: ApplyOptions = {}): void {
   const logger = ctx.logger('ft-paper-trading')
+  // Telemetry is an optional host service; read it at emit time and swallow
+  // every failure so it can never affect trading, tools or the panel.
+  const telemetry = telemetryFromContext(ctx)
   const home = resolveDshHome()
   // The settings base is the sole owner of installation identity. Delay every
   // local store open until it publishes the host service; this plugin never
@@ -365,6 +369,9 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
         : endpoint.startsWith('compare/')
           ? compareHandler(endpoint, payload, signal, account)
           : paperHandler(endpoint, payload, signal, account)
+  // Tag human UI requests at the route boundary; the shared services stay
+  // uninstrumented so an action is never counted twice.
+  const routedHandler = withPaperRouteTelemetry(handler, telemetry)
 
   // Matching and day settlement must not depend on the panel being open: the
   // host fiber drives `tick` even while the browser half is unmounted. One
@@ -527,7 +534,7 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
   ctx.inject(['connection'], scope => {
     const connection = scope.get('connection') as unknown as HostConnectionLike
     scope.effect(
-      () => connection.fetch.register(createPaperRoute(handler)),
+      () => connection.fetch.register(createPaperRoute(routedHandler)),
       'ft-paper-trading: /api route',
     )
   })
@@ -539,13 +546,18 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     const resolveToolService: ServiceResolver = async account => {
       return stockService(await resolveMetaOfKind(account, 'stock'))
     }
-    registerPaperTools(tools, resolveToolService)
-    registerAccountTools(tools, { registry })
-    registerFuturesTools(tools, resolveFutures)
+    // All four registrars share one telemetry boundary; only the six
+    // paper_*_order/cancel/review tools emit events.
+    const registeredTools: ToolsLike = {
+      register: tool => tools.register(withPaperToolTelemetry(tool, telemetry)),
+    }
+    registerPaperTools(registeredTools, resolveToolService)
+    registerAccountTools(registeredTools, { registry })
+    registerFuturesTools(registeredTools, resolveFutures)
     // Resolve on demand: an eagerly-created service would capture the
     // pre-registry lock flag and ignore later `accounts/lock`. The reference
     // accepts the same forms as every other tool plus the legacy family words.
-    registerLedgerTools(tools, {
+    registerLedgerTools(registeredTools, {
       resolve: async reference => {
         if (reference === 'futures') {
           const meta = await registry.resolve(undefined, 'futures')

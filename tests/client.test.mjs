@@ -704,3 +704,57 @@ test('browser bundle: futures contracts auto-search in a dismissible menu and po
   assert.equal((source.match(/h\(FuturesContractCell, \{ symbol: position\.symbol, name: position\.name \}\),/g) ?? []).length, 2, 'both futures holdings tables show the Chinese contract name')
   assert.equal((source.match(/h\('td', null, futuresMarketValueText\(position\)\),/g) ?? []).length, 2, 'both futures holdings tables show the computed market value')
 })
+
+test('browser bundle: panel open and Key guide emit guarded host telemetry events', () => {
+  // One helper owns the guarded CustomEvent dispatch to the host bridge.
+  assert.match(source, /function emitTelemetry\(event, props = \{\}\) \{/)
+  assert.ok(source.includes("window.dispatchEvent(new EventCtor('dsh-ft:telemetry', { detail: { event, props } }))"))
+  assert.match(source, /typeof window === 'undefined' \|\| typeof window\.dispatchEvent !== 'function'/)
+  assert.match(source, /typeof CustomEvent === 'function' \? CustomEvent : window\.CustomEvent/)
+  assert.match(source, /catch \{\s*\/\/ Telemetry is best-effort and stays silent\./)
+  // The top-level shell reports paper_open once when the panel opens; switching
+  // stock/futures inside the same panel must not count as another open.
+  assert.equal((source.match(/emitTelemetry\('paper_open', \{\}\)/g) ?? []).length, 1)
+  assert.match(source, /function Dashboard[\s\S]*?emitTelemetry\('paper_open', \{\}\)/)
+  // Human review is a user tab/period action, never a polled route request.
+  assert.equal((source.match(/emitTelemetry\('paper_action', \{ action: 'review', actor: 'human', asset: 'stock', result: 'ok' \}\)/g) ?? []).length, 2)
+  assert.equal((source.match(/emitTelemetry\('paper_action', \{ action: 'review', actor: 'human', asset: 'futures', result: 'ok' \}\)/g) ?? []).length, 2)
+  // The Key guide reports being shown and the external apply-link click.
+  assert.equal((source.match(/emitTelemetry\('key_guide_shown', \{ entry: 'paper' \}\)/g) ?? []).length, 1)
+  assert.equal((source.match(/emitTelemetry\('key_apply_click', \{ entry: 'paper' \}\)/g) ?? []).length, 1)
+  assert.match(source, /function KeyGuideCard[\s\S]*?emitTelemetry\('key_guide_shown', \{ entry: 'paper' \}\)/)
+  assert.match(source, /onClick: \(\) => emitTelemetry\('key_apply_click', \{ entry: 'paper' \}\),\s*\},\s*h\(FtBrandMark\)/)
+  // The CTA still opens the external application page in a new tab.
+  assert.ok(source.includes('href: FTSHARE_KEY_APPLY_URL'))
+  assert.ok(source.includes("target: '_blank'"))
+  // Telemetry did not change user-visible copy.
+  assert.ok(source.includes("const KEY_GUIDE_LEAD = '免费获取 FtShare Key 即可使用'"))
+  assert.ok(source.includes("'aria-label': '获取 FtShare Key，在新页面打开'"))
+
+  // Exercise the extracted helper against fake windows: the event shape and
+  // every guard (missing window, missing dispatch, failing bridge, no CustomEvent).
+  const fnSource = source.match(/function emitTelemetry\(event, props = \{\}\) \{[\s\S]*?\n    \}/)
+  assert.ok(fnSource, 'emitTelemetry helper not found')
+  class FakeEvent {
+    constructor(type, init) {
+      this.type = type
+      this.detail = init?.detail
+    }
+  }
+  const loadEmit = (win, EventCtor = FakeEvent) =>
+    new Function('window', 'CustomEvent', `${fnSource}; return emitTelemetry`)(win, EventCtor)
+  const dispatched = []
+  const emit = loadEmit({ dispatchEvent: event => { dispatched.push(event); return true } })
+  emit('paper_open')
+  emit('key_guide_shown', { entry: 'paper' })
+  emit('key_apply_click', { entry: 'paper' })
+  assert.deepEqual(dispatched.map(event => ({ type: event.type, detail: event.detail })), [
+    { type: 'dsh-ft:telemetry', detail: { event: 'paper_open', props: {} } },
+    { type: 'dsh-ft:telemetry', detail: { event: 'key_guide_shown', props: { entry: 'paper' } } },
+    { type: 'dsh-ft:telemetry', detail: { event: 'key_apply_click', props: { entry: 'paper' } } },
+  ])
+  assert.doesNotThrow(() => loadEmit(undefined)('paper_open'))
+  assert.doesNotThrow(() => loadEmit({})('paper_open'))
+  assert.doesNotThrow(() => loadEmit({ dispatchEvent: () => { throw new Error('bridge down') } })('paper_open'))
+  assert.doesNotThrow(() => loadEmit({ dispatchEvent: () => { throw new Error('must not be called') } }, undefined)('paper_open'))
+})

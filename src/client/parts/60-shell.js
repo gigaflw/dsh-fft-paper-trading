@@ -9,6 +9,11 @@
       const accountSwitch = h(AccountSwitch, { mode: accountMode, onChange: setAccountMode })
       const rootRef = useRef(null)
       const tail = useTailSpace(rootRef)
+      // One event per panel open; switching stock/futures inside the same panel
+      // must not count as another open.
+      useEffect(() => {
+        emitTelemetry('paper_open', {})
+      }, [])
       return h('div', {
         className: 'pt-root',
         ref: rootRef,
@@ -127,7 +132,6 @@
         alive.current = true
         return () => { alive.current = false }
       }, [])
-
       const formSymbol = useRef(form.symbol)
       useEffect(() => { formSymbol.current = form.symbol }, [form.symbol])
       /** The user picked the symbol; the account default must not overwrite it. */
@@ -206,6 +210,12 @@
         }
       }, [])
 
+      // Entering the review tab is a user review action; background polling of
+      // `review/get` is intentionally not counted.
+      useEffect(() => {
+        if (tab === 'review') emitTelemetry('paper_action', { action: 'review', actor: 'human', asset: 'stock', result: 'ok' })
+      }, [tab])
+
       // A period switch only re-queries the review bundle. It must not re-run
       // the account-switch effect (which clears the open ticket's preview and
       // receipt); `tab` is read but not a dependency for the same reason.
@@ -216,7 +226,10 @@
           return
         }
         void loadAll(false)
-        if (tab === 'review') void loadReviewDetail()
+        if (tab === 'review') {
+          emitTelemetry('paper_action', { action: 'review', actor: 'human', asset: 'stock', result: 'ok' })
+          void loadReviewDetail()
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [period, loadAll, loadReviewDetail])
 

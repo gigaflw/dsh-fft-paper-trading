@@ -56,7 +56,6 @@
         alive.current = true
         return () => { alive.current = false }
       }, [])
-
       const accountScope = useRef(null)
       /** Futures RPCs carry the selected account; global endpoints never do. */
       const request = useCallback((endpoint, payload, account) => {
@@ -112,7 +111,10 @@
       }, [clearError, request])
 
       useEffect(() => {
-        if (tab === 'review') void loadReview()
+        if (tab === 'review') {
+          emitTelemetry('paper_action', { action: 'review', actor: 'human', asset: 'futures', result: 'ok' })
+          void loadReview()
+        }
       }, [tab, loadReview])
 
       // A period switch reloads the review bundle (account cards included)
@@ -125,7 +127,10 @@
           return
         }
         void loadAll(false, period)
-        if (tab === 'review') void loadReview(period)
+        if (tab === 'review') {
+          emitTelemetry('paper_action', { action: 'review', actor: 'human', asset: 'futures', result: 'ok' })
+          void loadReview(period)
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [period, loadAll, loadReview])
 
