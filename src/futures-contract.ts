@@ -257,6 +257,76 @@ export interface FuturesReviewView {
   byProduct: FuturesProductStat[]
 }
 
+/** One futures position's return on margin, price move and equity weight. */
+export interface FuturesHoldingAnalysis {
+  symbol: string
+  name?: string
+  product: string
+  side: FuturesSide
+  qty: number
+  todayQty: number
+  avgPrice: number
+  lastPrice?: number
+  multiplier: number
+  marginRate?: number
+  /** Mark-to-market notional in cents: last (or average) price × multiplier × qty. */
+  notionalCents: number
+  marginCents: number
+  unrealizedPnlCents: number
+  /** Margin occupied / total equity. */
+  weightPct: number
+  /** Unrealised P&L / net invested capital; sums to the account's floating contribution. */
+  contributionPct: number
+  /** Direction-adjusted price change from average price to last price. */
+  priceReturnPct: number | null
+  /** Unrealised P&L / occupied margin (the leveraged return). */
+  marginReturnPct: number
+  openedAt?: string
+  /** Calendar days since the position was opened; 0 when opened today. */
+  holdingDays: number
+  deListDate?: string
+}
+
+/**
+ * Futures portfolio analysis. Money fields are cents; rates are decimals.
+ * `pnlCents = realizedPnlCents + unrealizedPnlCents − feesCents`, since open
+ * and close fees leave the account cash while realised and floating P&L are
+ * gross of fees.
+ */
+export interface FuturesAnalysisView {
+  startDate: string
+  asOf: string
+  days: number
+  observations: number
+  totalReturnPct: number
+  annualizedReturnPct: number | null
+  todayReturnPct: number | null
+  todayPnlCents: number
+  maxDrawdownPct: number
+  currentDrawdownPct: number
+  currency: 'CNY'
+  equityCents: number
+  cashCents: number
+  marginCents: number
+  investedCents: number
+  netCashFlowCents: number
+  pnlCents: number
+  realizedPnlCents: number
+  unrealizedPnlCents: number
+  feesCents: number
+  riskRatio: number
+  cashPct: number
+  marginPct: number
+  grossNotionalCents: number
+  longNotionalCents: number
+  shortNotionalCents: number
+  grossExposurePct: number
+  netExposurePct: number
+  holdingCount: number
+  topHoldingWeightPct: number
+  holdings: FuturesHoldingAnalysis[]
+}
+
 export interface FuturesContractsResult {
   state: FuturesDataState
   contracts: FuturesContractView[]

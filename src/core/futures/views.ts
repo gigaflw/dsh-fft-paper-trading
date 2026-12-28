@@ -36,6 +36,7 @@ import {
   unrealizedPnlCents,
 } from './margin.js'
 import { phaseAt, nextBoundaryAt, type DaySessions } from './session.js'
+import { latestPointsByDate } from '../analytics.js'
 import {
   positionKey,
   tradeSideOf,
@@ -403,7 +404,8 @@ export function previewOrder(input: PreviewInput): FuturesPreviewView {
 
 /** Review statistics: curve, drawdown, fill counts and realized PnL by product. */
 export function toReview(state: FuturesAccountState, period: '7d' | '30d' | 'all', nowDate: string): FuturesReviewView {
-  const points: FuturesEquityPoint[] = state.dayEquity.map(point => ({
+  // Corrections for a past date replace the stale snapshot.
+  const points: FuturesEquityPoint[] = latestPointsByDate(state.dayEquity).map(point => ({
     date: point.date,
     equity: point.equityCents / 100,
     cash: point.cashCents / 100,

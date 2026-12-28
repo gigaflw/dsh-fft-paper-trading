@@ -17,6 +17,7 @@ import { equityCents } from './engine.js'
 import { daysBetween } from './calendar.js'
 import { profileOf } from './instrument.js'
 import { priceLimitFor } from './price-limit.js'
+import { latestPointsByDate } from './analytics.js'
 import type { AccountState, FillRecord, Order, Position } from './types.js'
 
 interface HoldingDividends {
@@ -342,7 +343,9 @@ function realizedPnl(state: AccountState): number {
 }
 
 export function toReview(state: AccountState, period: '7d' | '30d' | 'all', nowDate: string): ReviewView {
-  const points: EquityPoint[] = state.dayEquity.map(point => ({
+  // A late dividend reconciliation may append a corrected snapshot for a past
+  // date; the correction replaces the stale point instead of duplicating it.
+  const points: EquityPoint[] = latestPointsByDate(state.dayEquity).map(point => ({
     date: point.date,
     equity: point.equityCents / 100,
     cash: point.cashCents / 100,

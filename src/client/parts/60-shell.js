@@ -50,10 +50,14 @@
       const [orders, setOrders] = useState([])
       const [trades, setTrades] = useState([])
       const [review, setReview] = useState(null)
+      const [board, setBoard] = useState(null)
       const [period, setPeriod] = useState('30d')
       const periodRef = useRef(period)
       useEffect(() => { periodRef.current = period }, [period])
-      const [tab, setTab] = useState('trade')
+      // The default entry is the holdings board: read the portfolio first, trade one click away.
+      const [tab, setTab] = useState('analysis')
+      // Refs read by async loaders/effects without recreating loadAll on every tab switch.
+      const tabRef = useRef(tab)
       const [compareData, setCompareData] = useState(null)
       const [compareError, setCompareError] = useState('')
       const [error, setError] = useState(null)
@@ -153,13 +157,21 @@
         const seq = ++loadAllSeq.current
         const requestedPeriod = reviewPeriod
         try {
-          const [nextAccount, nextOrders, nextTrades, nextReview, nextSession, nextDataSource] = await Promise.all([
+          // The board is a reading surface, not part of the trading tick. Fetch it
+          // only while that tab is open, and settle its promise into a result so a
+          // board failure cannot take down the account/orders/review refresh.
+          const wantsBoard = tabRef.current === 'analysis'
+          const boardRequest = wantsBoard
+            ? request('board/get').then(value => ({ ok: true, value }), cause => ({ ok: false, cause }))
+            : Promise.resolve(null)
+          const [nextAccount, nextOrders, nextTrades, nextReview, nextSession, nextDataSource, boardResult] = await Promise.all([
             request('account/get'),
             request('list/orders'),
             request('list/trades'),
             request('review/get', { period: reviewPeriod }),
             request('market/status'),
             request('market/data-source'),
+            boardRequest,
           ])
           if (!alive.current) return null
           // A poll started before a period switch carries the old review;
@@ -172,6 +184,14 @@
             setReview(nextReview)
             setSession(nextSession)
             setDataSource(nextDataSource)
+            if (boardResult !== null) {
+              if (boardResult.ok) {
+                setBoard(boardResult.value)
+                clearError('board')
+              } else {
+                reportError('board', boardResult.cause)
+              }
+            }
             clearError('refresh')
           }
           return { account: nextAccount, orders: nextOrders, trades: nextTrades }
@@ -179,7 +199,17 @@
           if (alive.current && seq === loadAllSeq.current) reportError('refresh', cause)
           return null
         }
-      }, [clearError])
+      }, [clearError, reportError])
+
+      // Entering the analysis tab fetches a fresh board on demand; polling stays
+      // paused there and other tabs never spend board/get work.
+      const previousTab = useRef(tab)
+      useEffect(() => {
+        const previous = previousTab.current
+        previousTab.current = tab
+        tabRef.current = tab
+        if (tab === 'analysis' && previous !== 'analysis') void loadAll(true)
+      }, [tab, loadAll])
 
       const loadReviewDetail = useCallback(async () => {
         const seq = ++detailSeq.current
@@ -237,6 +267,7 @@
       const clearAccountView = useCallback(() => {
         setNotice('')
         setReceipt(null)
+        setBoard(null)
         ticket.clear()
       }, [ticket.clear])
 
@@ -312,7 +343,9 @@
 
       // The host scheduler is the primary matcher; this stays as a live extra
       // trigger while the panel is visible.
-      useVisiblePolling(tick, tickMs)
+      // The holdings board reads ledger closes + current valuation; polling it on the
+      // live trading cadence would make numbers twitch while reading. Other tabs keep it.
+      useVisiblePolling(tick, tab === 'analysis' ? 0 : tickMs)
 
       const loadBars = useCallback(async (symbol = form.symbol) => {
         const seq = ++barsSeq.current
@@ -769,8 +802,7 @@
           h('div', { className: 'pt-stats' },
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '总资产'), h('div', { className: 'pt-stat-value' }, money(account.equity))),
             h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '可用现金'), h('div', { className: 'pt-stat-value' }, money(account.cash))),
-            h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '累计盈亏'), h('div', { className: `pt-stat-value ${tone(account.pnl)}` }, signed(account.pnl))),
-            h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '今日盈亏'), h('div', { className: `pt-stat-value ${tone(account.todayPnl)}` }, signed(account.todayPnl))),
+            h('div', { className: 'pt-stat' }, h('div', { className: 'pt-stat-label' }, '仓位'), h('div', { className: 'pt-stat-value' }, pct(account.equity > 0 ? (account.marketValue ?? 0) / account.equity : 0))),
           ),
           account.dividendReceivable > 0
             ? h('div', { className: 'pt-note' }, `应收现金红利 ${money(account.dividendReceivable)} 已计入总资产和累计盈亏，入账前不计入可用现金`)
@@ -785,6 +817,7 @@
           notice ? h(Reveal, { className: 'pt-notice' }, h('div', { className: 'pt-note' }, notice)) : null,
           h('div', {
             className: 'pt-workspace',
+            'data-board': tab === 'analysis' ? 'true' : undefined,
             'data-rail-width': layout.rail === null ? undefined : String(layout.rail),
             'data-rail-collapsed': layout.collapsed ? 'true' : undefined,
             'data-kline-height': layout.klineHeight === 'auto' ? undefined : layout.klineHeight,
@@ -792,7 +825,7 @@
           },
             h('div', { className: 'pt-main' },
               h('div', { className: 'pt-tabs' },
-                [['trade', '交易'], ['basket', '批量'], ['market', '行情'], ['positions', `持仓 ${positions.length}`], ['orders', `订单 ${pending.length}`], ['review', '复盘'], ['compare', '对比'], ['notes', '笔记']].map(([key, label]) =>
+                [['analysis', '分析持仓'], ['trade', '交易'], ['basket', '批量'], ['market', '行情'], ['positions', `持仓 ${positions.length}`], ['orders', `订单 ${pending.length}`], ['review', '复盘'], ['compare', '对比'], ['notes', '笔记']].map(([key, label]) =>
                   h('button', {
                     key, className: 'pt-tab', 'data-active': tab === key,
                     // An error belongs to the area it came from; leaving settles it.
@@ -800,11 +833,13 @@
                       setTab(key)
                       if (key !== 'review') clearError('review')
                       if (key !== 'market') { clearError('search'); clearError('market') }
+                      if (key !== 'analysis') clearError('board')
                     },
                   }, label),
                 ),
               ),
               h('div', { className: 'pt-tab-body' },
+                tab === 'analysis' ? h(PaperBoard.StockBoardTab, { board, accountId: currentAccountId ?? account.accountId ?? 'default' }) : null,
                 tab === 'trade' ? h(TradeTab, {
                   account, form, setForm, quote, quoteError, quoteNotice, preview, previewState, previewError,
                   previewHint: previewBlockReason(previewDraft()),
@@ -856,7 +891,7 @@
                 }) : null,
               ),
             ),
-            h(KlinePane, {
+            tab === 'analysis' ? null : h(KlinePane, {
               renderSlot,
               // A canonical code in the ticket drives the chart at once; a
               // half-typed one keeps the last confirmed instrument.

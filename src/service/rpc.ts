@@ -351,6 +351,10 @@ export function createPaperRpcHandler(source: PaperService | PaperRpcResolver, o
           const input = record(payload ?? {})
           return ok(await service.review(period(input.period)))
         }
+        case 'analytics/get':
+          return ok(await service.analysis())
+        case 'board/get':
+          return ok(await service.board())
         default:
           throw new PaperError('INVALID_ARGUMENT', `未知 endpoint: ${endpoint}`)
       }

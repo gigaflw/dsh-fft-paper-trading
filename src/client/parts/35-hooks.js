@@ -22,6 +22,9 @@
      */
     function useVisiblePolling(work, intervalMs = 5000) {
       useEffect(() => {
+        // Analysis is a reading surface: it refreshes on open/manual refresh,
+        // not on a live quote cadence. A non-positive interval pauses polling.
+        if (!(intervalMs > 0)) return undefined
         const timer = setInterval(() => {
           if (document.visibilityState === 'visible') void work()
         }, intervalMs)

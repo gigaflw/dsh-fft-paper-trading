@@ -26,6 +26,86 @@
     ],
     settings: { ...DEFAULT_STOCK_SETTINGS },
   }
+  // Deterministic holdings-board payload for the analysis-tab scenarios. Its
+  // names, dates and P&L identities are internally consistent so every chart
+  // renders real shapes without touching the backend or network.
+  const stockBoardFixture = (() => {
+    const dates = []
+    const cursor = new Date('2026-09-23T00:00:00Z')
+    while (dates.length < 22) {
+      const wd = cursor.getUTCDay()
+      if (wd !== 0 && wd !== 6) dates.push(cursor.toISOString().slice(0, 10))
+      cursor.setUTCDate(cursor.getUTCDate() + 1)
+    }
+    const initial = 21_000_000
+    const equityCents = 21_705_000
+    const cashCents = 3_000_000
+    const holdingA = {
+      symbol: '600519.SH', name: '贵州茅台', qty: 100, available: 100, avgCost: 1400, priceDecimals: 2, lastPrice: 1450.5,
+      costCents: 14_000_000, marketValueCents: 14_505_000, pnlCents: 505_000, pricePnlCents: 505_000,
+      unit: '股', openedAt: '2026-09-23T01:35:00.000Z', holdingDays: 30,
+    }
+    const holdingB = {
+      symbol: '510300.SH', name: '沪深300ETF', qty: 10000, available: 10000, avgCost: 4, priceDecimals: 3, lastPrice: 4.2,
+      costCents: 4_000_000, marketValueCents: 4_200_000, pnlCents: 200_000, pricePnlCents: 200_000,
+      unit: '份', openedAt: '2026-09-23T01:36:00.000Z', holdingDays: 30,
+    }
+    for (const h of [holdingA, holdingB]) {
+      h.weightPct = h.marketValueCents / equityCents
+      h.priceReturnPct = h.pricePnlCents / h.costCents
+      h.returnPct = h.pnlCents / h.costCents
+      h.contributionPct = h.pnlCents / initial
+    }
+    let peak = 0
+    const series = dates.map((date, i) => {
+      const eq = i === 21 ? equityCents : Math.round(initial + (equityCents - initial) * i / 21 + Math.sin(i * 1.1 - 1.58) * 45_000)
+      const prev = i === 0 ? eq : null
+      peak = Math.max(peak, eq)
+      return { date, equityCents: eq, _prev: prev, _peak: peak }
+    })
+    let runningPeak = initial
+    for (let i = 0; i < series.length; i += 1) {
+      const point = series[i]
+      const prevEq = i === 0 ? initial : series[i - 1].equityCents
+      point.dailyReturn = i === 0 ? 0 : point.equityCents / prevEq - 1
+      point.index = point.equityCents / initial
+      point.totalReturn = point.index - 1
+      runningPeak = Math.max(runningPeak, point.equityCents)
+      point.drawdown = runningPeak > 0 ? 1 - point.equityCents / runningPeak : 0
+      delete point._prev
+      delete point._peak
+    }
+    const benchmark = {
+      symbol: '510300.SH', name: '沪深300ETF',
+      points: dates.map((date, i) => ({ date, index: i === 21 ? 1.015 : 1 + 0.015 * i / 21 + Math.sin(i * 0.8) * 0.0015 })),
+    }
+    const weights = dates.map((date, i) => {
+      const a = 0.65 + (holdingA.weightPct - 0.65) * i / 21
+      const b = 0.18 + (holdingB.weightPct - 0.18) * i / 21
+      return { date, weights: { '600519.SH': a, '510300.SH': b, CASH: 1 - a - b } }
+    })
+    const buyCents = 14_000_000 + 4_000_000
+    return {
+      startDate: dates[0], asOf: dates[21], days: 22, observations: 22,
+      totalReturnPct: equityCents / initial - 1, annualizedReturnPct: 0.012, todayReturnPct: series[21].dailyReturn, todayPnlCents: equityCents - series[20].equityCents,
+      maxDrawdownPct: Math.max(...series.map(p => p.drawdown)), currentDrawdownPct: series[21].drawdown,
+      currency: 'CNY', equityCents, cashCents, investedCents: 18_000_000, netCashFlowCents: 0,
+      pnlCents: 705_000, pricePnlCents: 705_000, inclusivePnlCents: 705_000, realizedPnlCents: 0, incomeCents: 0,
+      receivableCents: 0, feeCents: 0, positionValueCents: 18_705_000,
+      cashPct: cashCents / equityCents, positionPct: 1 - cashCents / equityCents, holdingCount: 2, topHoldingWeightPct: holdingA.weightPct,
+      holdings: [holdingA, holdingB],
+      series, benchmark, attribution: { items: [holdingA, holdingB].map(h => ({ symbol: h.symbol, name: h.name, pnlCents: h.pnlCents, marketValueCents: h.marketValueCents, closed: false })), otherCents: 0 },
+      weightHistory: weights, symbolNames: { '600519.SH': '贵州茅台', '510300.SH': '沪深300ETF' },
+      tradeDays: [{
+        date: dates[0], buyCents, sellCents: 0, count: 2,
+        actions: [
+          { symbol: '600519.SH', name: '贵州茅台', side: 'buy', qty: 100, unit: '股', price: 1400, amountCents: 14_000_000, feesCents: 0, note: '首日建仓：消费龙头' },
+          { symbol: '510300.SH', name: '沪深300ETF', side: 'buy', qty: 10000, unit: '份', price: 4, amountCents: 4_000_000, feesCents: 0, note: '首日建仓：宽基打底' },
+        ],
+      }],
+      correlation: { available: true, symbols: ['600519.SH', '510300.SH'], names: { '600519.SH': '贵州茅台', '510300.SH': '沪深300ETF' }, matrix: [[1, 0.35], [0.35, 1]], observations: 21, requiredObservations: 20 },
+    }
+  })()
   const quote = { symbol: '600519.SH', name: '贵州茅台', last: 1450.5, prevClose: 1440, marketTs: ts(), source: 'fake' }
   const preview = {
     symbol: '600519.SH', side: 'buy', type: 'market', qty: 100, price: 1450.5,
@@ -245,6 +325,9 @@
     },
     'list/trades': () => stockTrades,
     'review/get': () => ({ equityCurve: [], maxDrawdownPct: 0, tradeCount: 0, buyCount: 0, sellCount: 0, totalFees: 0, realizedPnl: 0, days: 0 }),
+    // The holdings board is mocked per-scenario through window.__boardFixture; legacy
+    // ticket scenarios keep it null and never open the analysis tab.
+    'board/get': () => window.__boardFixture ?? stockBoardFixture,
     'market/status': () => ({ phase: 'continuous_am', tradeDate: '2026-10-22', canSubmit: true, canMatch: true }),
     'review/daily': () => [],
     'cash/flow': () => [],
@@ -448,6 +531,14 @@
   window.__scenario = async name => {
     const e2e = window.__e2e
     const result = { name }
+    // Product default is the holdings board. Legacy ticket/review scenarios were
+    // written against a trade-first shell, so they enter the trade tab explicitly.
+    if (!name.startsWith('board') && !name.startsWith('multi') && name !== 'shortlist-concurrent') {
+      await e2e.wait(() => document.querySelector('.pt-tabs'), 4000)
+      const trade = [...document.querySelectorAll('.pt-tab')].find(el => el.textContent.trim() === '交易')
+      if (trade && trade.getAttribute('data-active') !== 'true') e2e.click(trade)
+      await new Promise(done => setTimeout(done, 120))
+    }
     if (name === 'multi') {
       // 1) The picker shows the selected account and lists the visible ones.
       await e2e.wait(() => document.querySelector('.pt-account-btn'))
@@ -579,6 +670,314 @@
       e2e.click(tradeTab)
       await e2e.wait(() => document.querySelector('.pt-ticket-form input.pt-input'))
       result.restored = e2e.text('.pt-account-btn').replace(/\n/g, ' ')
+      return result
+    }
+    if (name === 'board') {
+      window.__autoTrade = false
+      const sleep = ms => new Promise(done => setTimeout(done, ms))
+      const cards = (selector) => [...document.querySelectorAll(selector)].map(card => card.dataset.cardId)
+      const leftCards = () => cards('.pb-left .pb-card')
+      const rightCards = () => cards('.pb-feed-scroll .pb-card')
+      const click = async selector => { const el = document.querySelector(selector); if (!el) throw new Error('missing ' + selector); e2e.click(el); await sleep(160) }
+      const place = async (id, place) => { await click(`.pb-drawer button[data-place="${place}"][data-id="${id}"]`) }
+      await e2e.wait(() => document.querySelector('.pt-board .pb-card'), 6000)
+      await sleep(250)
+      result.activeTab = document.querySelector('.pt-tab[data-active="true"]')?.innerText.trim() ?? null
+      result.headers = [...document.querySelectorAll('.pb-hold-table th')].map(th => th.innerText.replace(/\s+/g, ' ').trim())
+      result.rows = [...document.querySelectorAll('.pb-hold-table tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => td.innerText.replace(/\s+/g, ' ').trim()))
+      result.footer = e2e.text('.pb-hold-foot').replace(/\s+/g, ' ').trim()
+      result.note = e2e.text('.pb-hold-note')
+      result.leftCards = leftCards()
+      result.rightCards = rightCards()
+      result.toolbarButtons = [...document.querySelectorAll('.pb-right-inner > .pb-toolbar button')].map(b => b.innerText.trim())
+      result.rightText = e2e.text('.pb-right')
+      result.leftHasAddHint = /给左栏|加图|加载/.test(document.querySelector('.pb-left')?.innerText ?? '')
+      result.noChartErrors = document.querySelectorAll('.pb-chart-error').length === 0
+      result.defaultText = e2e.text('.pt-board')
+      result.openLibBackground = getComputedStyle(document.querySelector('.pb-toolbar .pb-openlib')).backgroundColor
+      result.holdUpColors = [...document.querySelectorAll('.pb-hold-table .pb-hold-val.pt-up, .pb-hold-table .pb-hold-sub.pt-up')].map(el => ({ text: el.innerText.trim(), color: getComputedStyle(el).color }))
+      result.holdInkColor = getComputedStyle(document.querySelector('.pb-hold-table .pb-hold-cost')).color
+      result.calendarLegendMarks = [...document.querySelectorAll('[data-card-id="return-activity-calendar"] .cal2-legend .cal2-mark')].map(el => el.innerText.trim())
+      result.calendarCellMarks = [...document.querySelectorAll('[data-card-id="return-activity-calendar"] .cal2-cell .cal2-mark')].map(el => el.innerText.trim())
+      result.calendarNote = e2e.text('[data-card-id="return-activity-calendar"] .pb-note')
+      const contributionRects = [...document.querySelectorAll('[data-card-id="holding-contribution-waterfall"] svg g > rect')]
+      result.contributionTotalBar = contributionRects.length > 1 ? { fill: contributionRects.at(-1).getAttribute('fill'), width: Number(contributionRects.at(-1).getAttribute('width')), firstWidth: Number(contributionRects[0].getAttribute('width')), firstFill: contributionRects[0].getAttribute('fill') } : null
+      // Calendar: weekday labels share the same square row slots as date cells; prior months stay grey and uncounted.
+      const calRoot = document.querySelector('[data-card-id="return-activity-calendar"]')
+      const firstWeek = calRoot.querySelector('.cal2-week:not(.cal2-weekdays)')
+      const wds = [...calRoot.querySelectorAll('.cal2-weekdays .cal2-wd')]
+      const firstCells = [...firstWeek.querySelectorAll('.cal2-cell')]
+      result.calendarRowDeltas = wds.map((wd, i) => {
+        const a = wd.getBoundingClientRect(), b = firstCells[i].getBoundingClientRect()
+        return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2))
+      })
+      result.calendarMonths = [...calRoot.querySelectorAll('.cal2-month')].map(el => el.innerText.trim()).filter(Boolean)
+      result.calendarNoRecordCount = calRoot.querySelectorAll('.cal2-cell.no-record').length
+      result.calendarFutureCount = calRoot.querySelectorAll('.cal2-cell.empty').length
+      // Hover layer: custom tooltips replace native title; line charts also drive a crosshair.
+      const tipState = () => { const tip = document.querySelector('.pb-tooltip'); return { on: tip?.classList.contains('is-on') ?? false, text: tip?.innerText ?? '' } }
+      const hoverAt = async (selector, index = 0) => {
+        const list = [...document.querySelectorAll(selector)]
+        const el = index < 0 ? list.at(index) : list[index]
+        if (!el) throw new Error('missing hover target ' + selector + ' #' + index)
+        window.__lastHoverEl = el
+        const rect = el.getBoundingClientRect()
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }
+        el.dispatchEvent(new MouseEvent('mouseover', opts))
+        el.dispatchEvent(new MouseEvent('mousemove', opts))
+        await sleep(70)
+        return tipState()
+      }
+      const leaveLastHover = async () => {
+        const el = window.__lastHoverEl
+        if (el) el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true, view: window, relatedTarget: document.body }))
+        await sleep(50)
+        return tipState()
+      }
+      result.rowTip = await hoverAt('.pb-hold-table tbody tr[data-tip]', 0)
+      result.rowTipHidden = await leaveLastHover()
+      result.currentDrawdownTip = await hoverAt('[data-card-id="performance-curve"] .pb-chips .pb-chip-info', 2)
+      result.maxDrawdownTip = await hoverAt('[data-card-id="performance-curve"] .pb-chips .pb-chip-info', 1)
+      result.perfHitTip = await hoverAt('[data-card-id="performance-curve"] .pb-hit', 4)
+      const perfLine = document.querySelector('[data-card-id="performance-curve"] .pb-crosshair')
+      result.perfCrosshair = { x: perfLine?.getAttribute('x1') ?? null, opacity: perfLine?.style.opacity ?? null }
+      await leaveLastHover()
+      result.perfCrosshairAfterLeave = perfLine?.style.opacity ?? null
+      const focusHit = document.querySelector('[data-card-id="performance-curve"] .pb-hit')
+      focusHit.focus()
+      await sleep(80)
+      result.perfFocusTip = tipState()
+      result.perfFocusCrosshair = { x: perfLine?.getAttribute('x1') ?? null, opacity: perfLine?.style.opacity ?? null }
+      focusHit.blur()
+      await sleep(50)
+      result.calendarTradeTip = await hoverAt('[data-card-id="return-activity-calendar"] .cal2-cell.has-event', 0)
+      result.calendarGrayTip = await hoverAt('[data-card-id="return-activity-calendar"] .cal2-cell.no-record', 0)
+      result.totalContributionTip = await hoverAt('[data-card-id="holding-contribution-waterfall"] g[data-tip]', -1)
+      await leaveLastHover()
+      // Open the library: exactly nine curated charts; each row has a drawn concept thumb and the tri-state segmented control.
+      await click('[data-action="open-drawer"]')
+      await sleep(180)
+      result.libRows = [...document.querySelectorAll('.pb-lib-item')].map(item => ({
+        title: item.querySelector('.pb-lib-title')?.innerText.trim(),
+        thumb: Boolean(item.querySelector('.pb-lib-thumb svg')),
+        description: item.querySelector('.pb-lib-desc')?.innerText.trim() ?? null,
+        oldQuestion: Boolean(item.querySelector('.pb-lib-q')),
+        buttons: [...item.querySelectorAll('.pb-place button')].map(b => ({ place: b.dataset.place, text: b.innerText.trim(), active: b.classList.contains('active') })),
+      }))
+      result.libFoot = e2e.text('.pb-lib-foot').replace(/\s+/g, ' ').trim()
+      result.drawerText = e2e.text('.pb-drawer')
+      // Add a hidden chart to the right: moves, no duplicate, right feed scrolls to it.
+      await place('decision-nav', 'right')
+      result.rightAfterAdd = rightCards()
+      result.rightScrollAfterAdd = document.querySelector('.pb-feed-scroll')?.scrollTop ?? 0
+      await place('decision-nav', 'right')
+      result.rightAfterSameSide = rightCards()
+      // Put one chart on the left, then move it to the right with the card control.
+      // The left rail must return to holdings-only with no empty state or add hint.
+      await place('treemap', 'left')
+      result.leftBeforeMove = leftCards()
+      result.rightBeforeMove = rightCards()
+      await click('[data-action="close-drawer"]')
+      await click('.pb-card[data-card-id="treemap"] [data-action="move"]')
+      result.leftAfterMove = leftCards()
+      result.rightAfterMove = rightCards()
+      result.leftAfterMoveText = e2e.text('.pb-left')
+      // Hide one via card control, then bring it back from the library to the left.
+      await click('.pb-card[data-card-id="decision-nav"] [data-action="hide"]')
+      result.rightAfterHideOne = rightCards()
+      await click('[data-action="open-drawer"]')
+      await place('decision-nav', 'left')
+      result.leftAfterPlace = leftCards()
+      result.rightAfterPlace = rightCards()
+      // Search narrows rows; filters report enabled/hidden counts; clearing restores.
+      const search = document.querySelector('[data-lib-search]')
+      e2e.setInput(search, '相关性')
+      await sleep(140)
+      result.searchRows = [...document.querySelectorAll('.pb-lib-item')].map(item => item.querySelector('.pb-lib-title')?.innerText.trim())
+      e2e.setInput(document.querySelector('[data-lib-search]'), '')
+      await sleep(140)
+      await click('[data-lib-filter="on"]')
+      result.filterOnRows = document.querySelectorAll('.pb-lib-item').length
+      await click('[data-lib-filter="off"]')
+      result.filterOffRows = document.querySelectorAll('.pb-lib-item').length
+      await click('[data-lib-filter="all"]')
+      // Hide everything: left keeps only the holdings list, right keeps its single open-library empty state.
+      await click('[data-action="hide-all"]')
+      result.leftAfterHideAll = leftCards()
+      result.rightAfterHideAll = rightCards()
+      result.leftAfterHideAllText = e2e.text('.pb-left')
+      result.rightAfterHideAllText = e2e.text('.pb-right')
+      result.libFootAfterHideAll = e2e.text('.pb-lib-foot').replace(/\s+/g, ' ').trim()
+      result.emptyStateStillHasHoldings = document.querySelectorAll('.pb-left .pb-hold-table tbody tr').length === 3
+      // Build a persisted layout: histogram right, decision-point NAV right, treemap left.
+      await place('daily-histogram', 'right')
+      await place('decision-nav', 'right')
+      await place('treemap', 'left')
+      await click('[data-action="close-drawer"]')
+      result.layoutBeforeSort = { left: leftCards(), right: rightCards() }
+      // Explicit in-column reorder only: move histogram down, then back up.
+      await click('.pb-card[data-card-id="daily-histogram"] [data-action="down"]')
+      result.rightAfterDown = rightCards()
+      await click('.pb-card[data-card-id="daily-histogram"] [data-action="up"]')
+      result.rightAfterDownAgain = rightCards()
+      // Splitter drag with real PointerEvents, then double-click back to 6:4.
+      const body = document.querySelector('.pb-body')
+      let splitter = document.querySelector('.pb-splitter')
+      const rect = splitter.getBoundingClientRect()
+      const startX = rect.left + rect.width / 2
+      splitter.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: startX }))
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: startX - 120 }))
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: startX - 120 }))
+      await sleep(220)
+      result.draggedVar = document.querySelector('.pb-body').style.getPropertyValue('--split')
+      result.draggedSaved = JSON.parse(localStorage.getItem('ft-paper-trading.board.v2.default') || '{}').split ?? null
+      splitter = document.querySelector('.pb-splitter')
+      splitter.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      await sleep(220)
+      result.resetVar = document.querySelector('.pb-body').style.getPropertyValue('--split')
+      result.resetSaved = JSON.parse(localStorage.getItem('ft-paper-trading.board.v2.default') || '{}').split ?? null
+      // Keyboard arrow widens the rail toward the arrow direction: ArrowRight increases the left share.
+      const keySplitter = document.querySelector('.pb-splitter')
+      keySplitter.focus()
+      keySplitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      await sleep(160)
+      result.keyboardVar = document.querySelector('.pb-body').style.getPropertyValue('--split')
+      result.keyboardAria = document.querySelector('.pb-splitter')?.getAttribute('aria-valuenow') ?? null
+      result.keyboardFocusRetained = document.activeElement === document.querySelector('.pb-splitter')
+      document.querySelector('.pb-splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      await sleep(160)
+      // A remount (same account, same localStorage) restores placements and split.
+      window.__remount('fresh')
+      await e2e.wait(() => document.querySelector('.pt-board .pb-card'), 5000)
+      await sleep(300)
+      result.persistedLeft = leftCards()
+      result.persistedRight = rightCards()
+      result.persistedSplit = document.querySelector('.pb-body')?.style.getPropertyValue('--split') ?? null
+      result.persistedTab = document.querySelector('.pt-tab[data-active="true"]')?.innerText.trim() ?? null
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__autoTrade = true
+      return result
+    }
+    if (name === 'board-charts') {
+      window.__autoTrade = false
+      const sleep = ms => new Promise(done => setTimeout(done, ms))
+      const click = async selector => { const el = document.querySelector(selector); if (!el) throw new Error('missing ' + selector); e2e.click(el); await sleep(140) }
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__remount('fresh')
+      await e2e.wait(() => document.querySelector('.pt-board .pb-card'), 6000)
+      await sleep(260)
+      await click('[data-action="open-drawer"]')
+      const plan = [['treemap', 'left'], ['daily-histogram', 'left'], ['decision-nav', 'right'], ['decision-timeline', 'right'], ['weight-drift', 'left'], ['correlation-matrix', 'left']]
+      for (const [id, place] of plan) await click(`.pb-drawer button[data-place="${place}"][data-id="${id}"]`)
+      await click('[data-action="close-drawer"]')
+      await sleep(200)
+      result.left = [...document.querySelectorAll('.pb-left .pb-card')].map(card => card.dataset.cardId)
+      result.right = [...document.querySelectorAll('.pb-feed-scroll .pb-card')].map(card => card.dataset.cardId)
+      result.chartCount = result.left.length + result.right.length
+      result.errors = [...document.querySelectorAll('.pb-chart-error')].map(el => el.innerText)
+      result.chartSvgCount = document.querySelectorAll('.pt-board .pb-card svg').length
+      result.hasCorrelationCells = ['1.00', '0.35'].every(text => [...document.querySelectorAll('.pb-card[data-card-id="correlation-matrix"] svg text')].some(node => node.textContent.trim() === text))
+      result.timelineText = e2e.text('.pb-feed-scroll [data-card-id="decision-timeline"]')
+      result.weightLegend = e2e.text('.pb-left [data-card-id="weight-drift"] .pb-legend')
+      const tipState2 = () => { const tip = document.querySelector('.pb-tooltip'); return { on: tip?.classList.contains('is-on') ?? false, text: tip?.innerText ?? '' } }
+      const hoverAt2 = async (selector, index = 0) => {
+        const list = [...document.querySelectorAll(selector)]
+        const el = index < 0 ? list.at(index) : list[index]
+        if (!el) throw new Error('missing hover target ' + selector + ' #' + index)
+        const r = el.getBoundingClientRect()
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }
+        el.dispatchEvent(new MouseEvent('mouseover', opts))
+        el.dispatchEvent(new MouseEvent('mousemove', opts))
+        await sleep(70)
+        return tipState2()
+      }
+      result.weightTip = await hoverAt2('.pb-left [data-card-id="weight-drift"] .pb-hit', 10)
+      const weightLine = document.querySelector('.pb-left [data-card-id="weight-drift"] .pb-crosshair')
+      result.weightCrosshair = { x: weightLine?.getAttribute('x1') ?? null, opacity: weightLine?.style.opacity ?? null }
+      result.decisionTip = await hoverAt2('.pb-feed-scroll [data-card-id="decision-nav"] .pb-hit', 0)
+      const decisionLine = document.querySelector('.pb-feed-scroll [data-card-id="decision-nav"] .pb-crosshair')
+      result.decisionCrosshair = { x: decisionLine?.getAttribute('x1') ?? null, opacity: decisionLine?.style.opacity ?? null }
+      result.treemapTip = await hoverAt2('.pb-left [data-card-id="treemap"] g[data-tip]', 0)
+      result.histogramTip = await hoverAt2('.pb-left [data-card-id="daily-histogram"] rect[data-tip]', 0)
+      result.correlationTip = await hoverAt2('.pb-left [data-card-id="correlation-matrix"] g[data-tip]', 1)
+      result.timelineTip = await hoverAt2('.pb-feed-scroll [data-card-id="decision-timeline"] .tl-card', 0)
+      result.emptyRightHasLibrary = Boolean(document.querySelector('.pb-empty-right [data-action="open-drawer"]'))
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__autoTrade = true
+      return result
+    }
+    if (name === 'board-isolated') {
+      window.__autoTrade = false
+      const sleep = ms => new Promise(done => setTimeout(done, ms))
+      const healthy = () => window.__boardFixture ?? stockBoardFixture
+      let boardCalls = 0
+      window.__fake.on('board/get', () => { boardCalls += 1; return { __error: { code: 'INTERNAL', message: '看板生成失败' } } })
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__remount('fresh')
+      await e2e.wait(() => [...document.querySelectorAll('.pt-stat-value')].some(el => el.textContent.includes('1,000,000')), 5000)
+      await e2e.wait(() => e2e.text('.pt-error').includes('看板生成失败'), 4000)
+      result.coreLoadedWithBoardError = [...document.querySelectorAll('.pt-stat-value')].some(el => el.textContent.includes('1,000,000'))
+      result.errorText = e2e.text('.pt-error')
+      result.callsOnAnalysis = boardCalls
+      const trade = [...document.querySelectorAll('.pt-tab')].find(el => el.textContent.trim() === '交易')
+      e2e.click(trade)
+      await e2e.wait(() => document.querySelector('.pt-ticket-form input.pt-input'), 5000)
+      await sleep(200)
+      const beforeRefresh = boardCalls
+      const refresh = [...document.querySelectorAll('.pt-head button')].find(el => el.innerText.trim() === '刷新')
+      e2e.click(refresh)
+      await sleep(600)
+      result.callsAfterTradeRefresh = boardCalls
+      result.tradeRefreshDidNotFetchBoard = boardCalls === beforeRefresh
+      const analysis = [...document.querySelectorAll('.pt-tab')].find(el => el.textContent.trim() === '分析持仓')
+      e2e.click(analysis)
+      await sleep(600)
+      result.callsAfterReturn = boardCalls
+      window.__fake.on('board/get', () => healthy())
+      window.__autoTrade = true
+      return result
+    }
+    if (name === 'board-edge') {
+      window.__autoTrade = false
+      const sleep = ms => new Promise(done => setTimeout(done, ms))
+      const cashCents = stockBoardFixture.cashCents - 430_000
+      const receivableWeight = 430_000 / stockBoardFixture.equityCents
+      const withReceivableHistory = stockBoardFixture.weightHistory.map((point, i) => i === stockBoardFixture.weightHistory.length - 1
+        ? { date: point.date, weights: { ...point.weights, CASH: point.weights.CASH - receivableWeight, RECEIVABLE: receivableWeight } }
+        : point)
+      const withReceivable = {
+        ...stockBoardFixture, receivableCents: 430_000, cashCents,
+        cashPct: cashCents / stockBoardFixture.equityCents,
+        weightHistory: withReceivableHistory,
+        correlation: { available: true, symbols: ['600519.SH', '510300.SH'], names: { '600519.SH': '贵州茅台', '510300.SH': '沪深300ETF' }, matrix: [[1, null], [null, 1]], observations: 21, requiredObservations: 20 },
+      }
+      window.__boardFixture = withReceivable
+      window.__fake.on('board/get', () => withReceivable)
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__remount('fresh')
+      await e2e.wait(() => document.querySelectorAll('.pb-hold-table tbody tr').length === 4, 5000)
+      await sleep(220)
+      result.rows = [...document.querySelectorAll('.pb-hold-table tbody tr')].map(tr => tr.innerText.replace(/\s+/g, ' ').trim())
+      result.footer = e2e.text('.pb-hold-foot').replace(/\s+/g, ' ').trim()
+      e2e.click(document.querySelector('.pb-right [data-action="open-drawer"]'))
+      await sleep(160)
+      e2e.click(document.querySelector('.pb-drawer button[data-place="left"][data-id="treemap"]'))
+      await sleep(180)
+      e2e.click(document.querySelector('.pb-drawer button[data-place="left"][data-id="correlation-matrix"]'))
+      await sleep(180)
+      e2e.click(document.querySelector('.pb-drawer button[data-place="left"][data-id="weight-drift"]'))
+      await sleep(180)
+      e2e.click(document.querySelector('[data-action="close-drawer"]'))
+      await sleep(220)
+      result.treemapHasReceivable = [...document.querySelectorAll('[data-card-id="treemap"] g[data-tip]')].some(g => (g.getAttribute('data-tip') || '').includes('应收红利'))
+      const corrCard = document.querySelector('[data-card-id="correlation-matrix"]')
+      result.corrHasDash = corrCard?.innerText.includes('—') ?? false
+      result.corrHasFakeZero = corrCard?.innerText.includes('0.00') ?? false
+      result.weightLegend = e2e.text('.pb-left [data-card-id="weight-drift"] .pb-legend')
+      window.__fake.on('board/get', () => window.__boardFixture ?? stockBoardFixture)
+      delete window.__boardFixture
+      localStorage.removeItem('ft-paper-trading.board.v2.default')
+      window.__autoTrade = true
       return result
     }
     if (name === 'stock') {
@@ -2641,6 +3040,14 @@
             : () => null
       const key = slotMode === 'fresh' ? `fresh-${Date.now()}-${Math.random()}` : undefined
       window.__root.render(React.createElement(main.component, { key, renderSlot }))
+      // A remount resets the product default to the holdings board; legacy
+      // scenarios keep expecting the trade ticket after their remount.
+      if (window.__autoTrade !== false) {
+        setTimeout(() => {
+          const trade = [...document.querySelectorAll('.pt-tab')].find(el => el.textContent.trim() === '交易')
+          if (trade && trade.getAttribute('data-active') !== 'true') trade.click()
+        }, 80)
+      }
     }
     window.__registrations = registrations
   }

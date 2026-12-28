@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import type {
   FuturesContractQuery,
+  FuturesAnalysisView,
   FuturesContractView,
   FuturesContractsResult,
   FuturesCashFlowEntry,
@@ -49,6 +50,7 @@ import {
   type RestateSettleRow,
 } from '../core/futures/restate.js'
 import { quantizePrice } from '../core/futures/money.js'
+import { toFuturesAnalysis } from '../core/futures/analytics.js'
 import {
   daySessionsFor,
   isoAt,
@@ -865,6 +867,11 @@ export class FuturesService {
   async review(period: FuturesPeriod = '30d'): Promise<FuturesReviewView> {
     const state = await this.sync()
     return toReview(state, period, todayTradeDate(this.now()))
+  }
+
+  /** Portfolio analysis: flow-neutral returns, annualized rate and per-position returns. */
+  async analysis(): Promise<FuturesAnalysisView> {
+    return toFuturesAnalysis(await this.sync())
   }
 
   async exportLedger(): Promise<FuturesLedgerExport> {

@@ -24,6 +24,9 @@ import type {
   Quote,
   ReviewView,
   RoundTrip,
+  StockAnalysisView,
+  StockBoardView,
+  BenchmarkView,
   TickView,
   SessionPhase,
   DataProblem,
@@ -42,6 +45,8 @@ import { prevCloseFromBars } from '../core/price-limit.js'
 import { roundPrice } from '../core/money.js'
 import { checkOrder, estimatePrice } from '../core/risk.js'
 import { toAccountView, toFillView, toOrderView, toReview, previewOrder } from '../core/views.js'
+import { computePerformanceSeries, liveEquitySeries, signedFlows, toStockAnalysis } from '../core/analytics.js'
+import { alignBenchmark, toStockBoard } from '../core/visualization.js'
 import { INSTRUMENT_FILL_LIMIT, type FillNamesResult, type InstrumentDirectory } from './instrument-directory.js'
 import type { AccountState, LedgerEvent, Order } from '../core/types.js'
 import type { BarsResult, MarketDataPort, QuoteResult } from '../data/market-data-port.js'
@@ -141,6 +146,8 @@ export class PaperService {
   private closedReconcileFailures = 0
   /** Single-flight optional refresh; account reads never await it. */
   private dividendRefresh: Promise<void> | undefined
+  /** Last benchmark fetch for the board; success is kept for the day, failure backs off briefly. */
+  private benchmarkCache: { key: string; fetchedAt: number; ttlMs: number; value: BenchmarkView | null; notice?: string } | undefined
 
   private admin: LedgerAdmin<AccountState, AccountView> | undefined
 
@@ -1398,6 +1405,70 @@ export class PaperService {
   async review(period: '7d' | '30d' | 'all' = '30d'): Promise<ReviewView> {
     const state = await this.sync()
     return toReview(state, period, todayTradeDate(this.now()))
+  }
+
+  /** Portfolio analysis: flow-neutral returns, annualized rate and per-holding returns. */
+  async analysis(): Promise<StockAnalysisView> {
+    const state = await this.sync()
+    return toStockAnalysis(state, this.viewOf(state))
+  }
+
+  /**
+   * Everything the visualization board needs: analysis plus curve, attribution,
+   * weight history, trade batches and correlation. The benchmark is a real
+   * ETF series fetched best-effort; when market data is unavailable the board
+   * still returns and simply omits that line.
+   */
+  async board(): Promise<StockBoardView> {
+    const state = await this.sync()
+    const analysis = toStockAnalysis(state, this.viewOf(state))
+    const { benchmark, notice } = await this.benchmarkFor(state, analysis)
+    return toStockBoard(state, analysis, { benchmark, ...(notice === undefined ? {} : { benchmarkNotice: notice }) })
+  }
+
+  private async benchmarkFor(state: AccountState, analysis: StockAnalysisView): Promise<{ benchmark: BenchmarkView | null; notice?: string }> {
+    // No trades means no meaningful curve yet; avoid any upstream request.
+    if (state.fills.length === 0 || analysis.observations < 2) return { benchmark: null }
+    const key = `${state.accountId}:${analysis.asOf}`
+    const nowMs = this.now().getTime()
+    const cached = this.benchmarkCache
+    if (cached?.key === key && nowMs - cached.fetchedAt < cached.ttlMs) {
+      return { benchmark: cached.value, ...(cached.notice === undefined ? {} : { notice: cached.notice }) }
+    }
+    let value: BenchmarkView | null = null
+    let notice: string | undefined
+    let resultBarsCoverAsOf = false
+    try {
+      // 510300.SH is the liquid CSI 300 ETF and is supported by the existing ETF daily-bar tool.
+      const result = await this.options.data.dailyBars('510300.SH', 250)
+      if (result.state === 'ok' && result.bars.length > 0) {
+        const equityPoints = liveEquitySeries(state.dayEquity, state.tradeDate, analysis.equityCents)
+        const dates = equityPoints.map(point => point.date)
+        const firstNavIndex = computePerformanceSeries({
+          series: equityPoints,
+          flowsByDate: signedFlows(state),
+          initialCashCents: state.initialCashCents,
+          asOf: state.tradeDate,
+        }).points[0]?.index ?? 1
+        value = alignBenchmark(dates, result.bars, '510300.SH', '沪深300ETF', firstNavIndex)
+        resultBarsCoverAsOf = result.bars.some(bar => bar.time.slice(0, 10) >= analysis.asOf)
+        if (value === null) notice = '基准行情未覆盖账户区间'
+      } else {
+        notice = '基准行情暂不可用'
+      }
+    } catch (error) {
+      this.options.logger?.warn(`paper-trading: benchmark failed: ${String(error)}`)
+      notice = '基准行情暂不可用'
+    }
+    // Keep a full day only when the fetched bars cover the latest account
+    // observation. Around a close roll the upstream daily bar can lag the live
+    // trade date; retry that stale-tail case after 15 minutes instead of
+    // reusing it for the entire next trading day. Failures back off briefly.
+    let coversAsOf = false
+    if (value !== null && resultBarsCoverAsOf) coversAsOf = true
+    const ttlMs = value === null ? 5 * 60_000 : coversAsOf ? 24 * 60 * 60_000 : 15 * 60_000
+    this.benchmarkCache = { key, fetchedAt: nowMs, ttlMs, value, ...(notice === undefined ? {} : { notice }) }
+    return { benchmark: value, ...(notice === undefined ? {} : { notice }) }
   }
 
   async quote(symbols: string[]): Promise<QuoteResult> {

@@ -308,7 +308,7 @@ function sliceBetween(from, to) {
 test('browser bundle: the basket tab imports a CSV and places the previewed rows', () => {
   assert.match(source, /function BasketTab/, 'the basket tab is a component of its own')
   // It follows the single-order ticket in the stock tab strip.
-  assert.match(source, /\[\['trade', '交易'\], \['basket', '批量'\]/, 'the basket tab sits right after the ticket')
+  assert.match(source, /\[\['analysis', '分析持仓'\], \['trade', '交易'\], \['basket', '批量'\]/, 'the holdings board leads, then the ticket and basket tabs')
   assert.match(source, /basket\/preview/)
   assert.match(source, /basket\/place/)
   // The picker accepts CSV only and the browser half reads the file itself.
@@ -757,4 +757,41 @@ test('browser bundle: panel open and Key guide emit guarded host telemetry event
   assert.doesNotThrow(() => loadEmit({})('paper_open'))
   assert.doesNotThrow(() => loadEmit({ dispatchEvent: () => { throw new Error('bridge down') } })('paper_open'))
   assert.doesNotThrow(() => loadEmit({ dispatchEvent: () => { throw new Error('must not be called') } }, undefined)('paper_open'))
+})
+
+test('browser bundle: board card controls share one neutral transparent hover and quiet disabled state', () => {
+  assert.match(source, /\.pb-btn:hover:not\(:disabled\) \{[^}]*background:color-mix\(in srgb, var\(--pb-ink\) 7%, transparent\)/, 'one adaptive ink-alpha hover for every enabled card control')
+  assert.match(source, /\.pb-btn:active:not\(:disabled\)/, 'pressed state shares the same neutral ink system')
+  assert.match(source, /\.pb-btn:disabled \{[^}]*opacity:\.35/, 'disabled controls stay quiet without an opaque fill')
+  assert.ok(!source.includes('.pb-btn.hide:hover'), 'hide no longer uses a separate danger hover')
+  assert.ok(!source.includes('.pb-btn.move:hover'), 'move no longer uses a separate accent-filled hover')
+  assert.ok(!source.includes('.pb-card:hover .pb-card-actions'), 'the whole action row is no longer faded until card hover')
+})
+
+test('browser bundle: every secondary, menu, segmented and settings control shares the adaptive ink-alpha system', () => {
+  const tokenStart = source.indexOf('const PAPER_TOKEN_CSS = `')
+  const tokenCss = source.slice(tokenStart, source.indexOf('\n    `', tokenStart))
+  assert.match(tokenCss, /--paper-btn-hover:color-mix\(in srgb, var\(--dsw-alias-label-primary, #171b22\) 7%, transparent\)/)
+  assert.match(tokenCss, /--paper-btn-active:color-mix\(in srgb, var\(--dsw-alias-label-primary, #171b22\) 12%, transparent\)/)
+  for (const selector of ['pt-tab', 'pt-btn', 'pt-seg button', 'pt-icon-btn', 'pt-account-btn', 'pt-account-restore', 'pt-contract-option', 'pt-contract-clear', 'pt-rail-expand']) {
+    assert.match(source, new RegExp(`\\.${selector.replace(' ', ' ')}[^\\{]*:hover[^\\{]*\\{[^}]*var\\(--paper-btn-hover\\)`), `${selector} hover uses the shared ink-alpha tint`)
+  }
+  assert.match(source, /\.pt-account-action:hover \{[^}]*background:var\(--paper-btn-hover\)/)
+  assert.match(source, /\.pt-btn:hover:not\(:disabled\):where\(:not\(\[data-active="true"\]\):not\(\[data-done="true"\]\)\)/, 'active and taken-state buttons keep their selected appearance on hover')
+  assert.match(source, /\.pt-btn-danger:hover[^{]*\{[^}]*color:var\(--paper-btn-danger\)[^}]*color-mix\(in srgb, var\(--paper-btn-danger\) 8%, transparent\)/, 'danger buttons use a danger-tinted transparent hover only')
+  assert.match(source, /\.pt-btn-primary \{ background:var\(--pt-accent\)/)
+  assert.match(source, /\.pt-tab:hover:not\(\[data-active="true"\]\) \{[^}]*var\(--paper-btn-hover\)/)
+  assert.match(source, /\.pt-seg button:hover:not\(\[data-active="true"\]\):not\(:disabled\) \{[^}]*var\(--paper-btn-hover\)/)
+  assert.match(source, /\.pt-key-settings:hover:not\(:disabled\)/, 'the branded blue Key guide keeps its blue palette but never hovers while disabled')
+
+  const settingsStart = source.indexOf('const SETTINGS_SECTION_CSS = `')
+  const settingsCss = source.slice(settingsStart, source.indexOf('\n    `', settingsStart))
+  assert.match(settingsCss, /\.pst-btn \{[^}]*background:transparent; color:var\(--paper-btn-muted\)/)
+  assert.match(settingsCss, /\.pst-btn:hover:not\(:disabled\) \{[^}]*background:var\(--paper-btn-hover\)/)
+  assert.match(settingsCss, /\.pst-scope button:hover:not\(\[data-active="true"\]\):not\(:disabled\) \{[^}]*var\(--paper-btn-hover\)/)
+  assert.match(settingsCss, /\.pst-chip:hover \{[^}]*background:color-mix\(in srgb, var\(--paper-action-fill\) 8%, transparent\)/)
+  assert.match(settingsCss, /\.pst-btn-quiet:hover:not\(:disabled\) \{[^}]*background:var\(--paper-btn-hover\)/)
+  assert.match(source, /\.pb-link:hover:not\(:disabled\) \{[^}]*background:color-mix\(in srgb, var\(--pb-ink\) 7%, transparent\)/)
+  assert.match(source, /\.pb-place button:hover:not\(\.active\):not\(:disabled\) \{[^}]*background:color-mix\(in srgb, var\(--pb-ink\) 7%, transparent\)/)
+  assert.match(source, /\.pb-place button\[data-place="left"\]\.active, \.pt-board \.pb-place button\[data-place="right"\]\.active \{[^}]*background:color-mix\(in srgb, var\(--pb-accent\) 11%, transparent\)/)
 })
