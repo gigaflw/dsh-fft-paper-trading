@@ -4,6 +4,23 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.14.2] - 2026-12-28
+
+模拟盘的人工与 Agent 操作接入匿名使用统计：下单、撤单与复盘按执行入口归因；面板打开与 Key 引导也计入。复盘只在用户进入复盘页或切换周期时计数（面板轮询不计数），风控拒单按失败统计，同一次打开内切换股票/期货不重复计打开。未安装 faio 宿主时保持 no-op，不影响交易与面板行为。
+
+### Added
+
+- 模拟盘操作接入匿名使用统计（区分人工与 Agent）
+
+### Changed
+
+- 复盘进入与周期切换按用户操作计数，风控拒单按失败统计
+
+### Components
+
+- `@dsh-ft/dsh-fft-paper-trading`：`0.14.1` → `0.14.2`
+- `superkline`：`0.9.0`（不变）
+
 ## [0.14.1] - 2026-12-26
 
 模拟盘无 Key 时改用与自选同款的蓝色引导卡：FT 品牌胶囊作为卡片第一按钮，悬停或聚焦时亮起蓝紫渐变并翻为「有智能的金融数据」；第二按钮可直接打开金融终端设置，跳转失败时才显示文字路径。页头不再常驻品牌胶囊，点 × 收起后只保留获取 Key 的小入口。共享底座依赖下界升至 settings 0.8.8 与 ftshare 0.4.13。
@@ -570,3 +587,4 @@ README 的 API Key 申请入口改为 FTShare 落地页，并补齐 UTM 归因�
 [0.13.2]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.1...v0.13.2
 [0.14.0]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.13.2...v0.14.0
 [0.14.1]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.14.0...v0.14.1
+[0.14.2]: https://github.com/gigaflw/dsh-fft-paper-trading/compare/v0.14.1...v0.14.2
