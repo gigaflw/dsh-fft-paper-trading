@@ -375,3 +375,122 @@ export type FuturesErrorCode =
   | 'NO_VOLUME'
   | 'LIMIT_UNAVAILABLE'
   | 'MARGIN_UNAVAILABLE'
+
+/** One observation of the futures board curve; money fields are cents. */
+export interface FuturesBoardPoint {
+  date: string
+  equityCents: number
+  index: number
+  totalReturn: number
+  dailyReturn: number | null
+  drawdown: number
+  marginCents: number
+  riskRatio: number
+  longNotionalCents: number
+  shortNotionalCents: number
+  grossNotionalCents: number
+  netNotionalCents: number
+  longExposurePct: number
+  shortExposurePct: number
+  netExposurePct: number
+  realizedPnlCents: number
+  feesCents: number
+  floatingDeltaCents: number
+}
+
+/** Net P&L attributed to one contract + direction, closed cycles included. */
+export interface FuturesAttributionItem {
+  key: string
+  symbol: string
+  name?: string
+  product: string
+  side: FuturesSide
+  pnlCents: number
+  realizedPnlCents: number
+  unrealizedPnlCents: number
+  feesCents: number
+  closed: boolean
+  marginCents: number
+  notionalCents: number
+}
+
+export interface FuturesAttributionView {
+  items: FuturesAttributionItem[]
+  otherCents: number
+}
+
+/** A fill shown in the futures decision timeline and return calendar. */
+export interface FuturesTradeActionView {
+  symbol: string
+  name?: string
+  product: string
+  /** Trade direction of the fill (buy/sell), used by the calendar marker. */
+  side: 'buy' | 'sell'
+  /** Direction of the position being opened/closed. */
+  positionSide: FuturesSide
+  offset: FuturesOffset
+  qty: number
+  unit: string
+  price: number
+  multiplier: number
+  amountCents: number
+  realizedPnlCents: number
+  feesCents: number
+  note?: string
+}
+
+export interface FuturesTradeDayView {
+  date: string
+  buyCents: number
+  sellCents: number
+  count: number
+  realizedPnlCents: number
+  feesCents: number
+  actions: FuturesTradeActionView[]
+}
+
+export interface FuturesDailyBarView {
+  date: string
+  close: number
+  volume?: number
+  openInterest?: number
+}
+
+export interface FuturesTermPointView {
+  symbol: string
+  name?: string
+  label: string
+  close: number
+  volume?: number
+  openInterest?: number
+}
+
+export interface FuturesTermStructureView {
+  product: string
+  name: string
+  asOfDate: string
+  points: FuturesTermPointView[]
+}
+
+/** Optional market-data charts (M1/M2); missing data degrades to a notice. */
+export interface FuturesMarketChartsView {
+  available: boolean
+  notice?: string
+  termStructures: FuturesTermStructureView[]
+  /** M2: price, volume and open interest for the largest held contract. */
+  contract: {
+    symbol: string
+    name?: string
+    product: string
+    bars: FuturesDailyBarView[]
+  } | null
+}
+
+/** Everything the futures visualization board needs in one RPC payload. */
+export interface FuturesBoardView extends FuturesAnalysisView {
+  series: FuturesBoardPoint[]
+  attribution: FuturesAttributionView
+  tradeDays: FuturesTradeDayView[]
+  riskThresholds: { warnRiskRatio: number; liquidateRiskRatio: number }
+  market: FuturesMarketChartsView
+}

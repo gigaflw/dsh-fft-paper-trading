@@ -76,6 +76,15 @@ export interface FuturesDataResult<T> {
   noticeCode?: string
 }
 
+/** Historical daily bar used by optional research charts (M1/M2). */
+export interface FuturesRawDailyBar {
+  symbol: string
+  date: string
+  close: number
+  volume?: number
+  openInterest?: number
+}
+
 /**
  * The only futures-market dependency of the service. Tests provide a fake, the
  * host injects the FTShare adapter, and everything degrades to `failed` when
@@ -97,6 +106,8 @@ export interface FuturesMarketDataPort {
   settle(symbols: readonly string[], tradeDate?: string): Promise<FuturesDataResult<FuturesRawSettle[]>>
   /** Close price for the mark-to-market snapshot. */
   closes(symbols: readonly string[], date?: string): Promise<FuturesDataResult<FuturesRawClose[]>>
+  /** Optional historical daily bars for research charts; omitted by simple test fakes. */
+  dailyBars?(symbol: string, limit?: number): Promise<FuturesDataResult<FuturesRawDailyBar[]>>
   /**
    * Optional shared-market capabilities. The production hub implements all of
    * them; a bare transport fake may omit them and the service falls back to its

@@ -10,6 +10,7 @@ import type {
   FuturesDataResult,
   FuturesMarketDataPort,
   FuturesRawClose,
+  FuturesRawDailyBar,
   FuturesRawLimit,
   FuturesRawQuote,
   FuturesRawSettle,
@@ -597,6 +598,23 @@ export class FtshareFuturesMarketData implements FuturesMarketDataPort {
       if (settle !== undefined) list.push(settle)
     }
     return { state: 'ok', value: list, notice: missingNotice(missing, '结算参数') }
+  }
+
+  /** Historical daily bars with close, volume and open interest (for M1/M2 research charts). */
+  async dailyBars(symbol: string, limit = 60): Promise<FuturesDataResult<FuturesRawDailyBar[]>> {
+    const outcome = await this.call(KLINE_TOOL, { symbol, interval: 'daily', limit: Math.max(1, Math.min(500, Math.floor(limit))) })
+    if (outcome.state !== 'ok') return { state: outcome.state, value: [], ...(outcome.notice === undefined ? {} : { notice: outcome.notice }), ...(outcome.noticeCode === undefined ? {} : { noticeCode: outcome.noticeCode }) }
+    const bars: FuturesRawDailyBar[] = []
+    for (const row of outcome.rows) {
+      const date = isoDateOf(row.trade_date ?? row.date ?? row.datetime ?? row.time)
+      const close = pickPositive(row, ['close', '收盘', 'close_price'])
+      if (date === undefined || close === undefined) continue
+      const volume = pickNonNegative(row, ['volume', 'vol', '成交量'])
+      const openInterest = pickNonNegative(row, ['open_interest', 'openinterest', 'oi', '持仓量'])
+      bars.push({ symbol, date, close, ...(volume === undefined ? {} : { volume }), ...(openInterest === undefined ? {} : { openInterest }) })
+    }
+    bars.sort((a, b) => a.date.localeCompare(b.date))
+    return { state: 'ok', value: bars, ...(bars.length === 0 ? { notice: '历史 K 线为空' } : {}), ...(outcome.notice === undefined ? {} : { notice: outcome.notice }) }
   }
 
   async closes(symbols: readonly string[], date?: string): Promise<FuturesDataResult<FuturesRawClose[]>> {

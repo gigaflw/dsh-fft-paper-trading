@@ -13,6 +13,9 @@ import { randomUUID } from 'node:crypto'
 import type {
   FuturesContractQuery,
   FuturesAnalysisView,
+  FuturesBoardView,
+  FuturesMarketChartsView,
+  FuturesTermStructureView,
   FuturesContractView,
   FuturesContractsResult,
   FuturesCashFlowEntry,
@@ -51,6 +54,7 @@ import {
 } from '../core/futures/restate.js'
 import { quantizePrice } from '../core/futures/money.js'
 import { toFuturesAnalysis } from '../core/futures/analytics.js'
+import { toFuturesBoard } from '../core/futures/visualization.js'
 import {
   daySessionsFor,
   isoAt,
@@ -242,6 +246,8 @@ export class FuturesService {
   private contractsFailedAt: number | undefined
   private contractsFailureNotice: string | undefined
   private dataProblem: DataProblem | undefined
+  /** Board-only market charts (M1/M2); cached per trade date so opening the tab cannot hammer history APIs. */
+  private boardMarketCache: { key: string; value: FuturesMarketChartsView } | undefined
 
   constructor(private readonly options: FuturesServiceOptions) {
     this.settings = normalizeFuturesSettings(options.settings ?? DEFAULT_FUTURES_SETTINGS)
@@ -872,6 +878,65 @@ export class FuturesService {
   /** Portfolio analysis: flow-neutral returns, annualized rate and per-position returns. */
   async analysis(): Promise<FuturesAnalysisView> {
     return toFuturesAnalysis(await this.sync())
+  }
+
+  /** Everything the futures visualization board needs: ledger aggregates + optional daily-bar market charts. */
+  async board(): Promise<FuturesBoardView> {
+    const state = await this.sync()
+    const analysis = toFuturesAnalysis(state)
+    const market = await this.boardMarketCharts(state, analysis)
+    return toFuturesBoard(state, analysis, { market })
+  }
+
+  private async boardMarketCharts(state: FuturesAccountState, analysis: FuturesAnalysisView): Promise<FuturesMarketChartsView> {
+    const empty: FuturesMarketChartsView = { available: false, notice: '暂无持仓品种，暂不展示行情类图表', termStructures: [], contract: null }
+    if (analysis.holdings.length === 0) return empty
+    const dailyBars = this.options.data.dailyBars
+    if (dailyBars === undefined) return { available: false, notice: '当前行情源不支持历史日 K，行情类图表暂不可用', termStructures: [], contract: null }
+    // M1: the two products occupying the most margin. M2: the single largest held contract.
+    const marginByProduct = new Map<string, number>()
+    for (const holding of analysis.holdings) marginByProduct.set(holding.product, (marginByProduct.get(holding.product) ?? 0) + holding.marginCents)
+    const topProducts = [...marginByProduct.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2).map(([product]) => product)
+    const topHolding = [...analysis.holdings].sort((a, b) => b.marginCents - a.marginCents)[0]
+    const key = `${this.accountId}:${state.tradeDate}:${topProducts.join(',')}:${topHolding.symbol}`
+    if (this.boardMarketCache?.key === key) return this.boardMarketCache.value
+    const notices: string[] = []
+    const termStructures: FuturesTermStructureView[] = []
+    const contractsResult = await this.options.data.contracts()
+    const metas = contractsResult.state === 'ok' ? (contractsResult.value ?? []) : []
+    if (contractsResult.state !== 'ok') notices.push(contractsResult.notice ?? '合约索引暂不可用')
+    for (const product of topProducts) {
+      const candidates = metas.filter(meta => meta.product === product && (meta.deListDate === undefined || meta.deListDate >= state.tradeDate)).sort((a, b) => (a.deListDate ?? '').localeCompare(b.deListDate ?? '') || a.symbol.localeCompare(b.symbol)).slice(0, 6)
+      if (candidates.length === 0) continue
+      const points: FuturesTermStructureView['points'] = []
+      let asOfDate = ''
+      for (const meta of candidates) {
+        try {
+          const result = await dailyBars.call(this.options.data, meta.symbol, 5)
+          if (result.state !== 'ok' || !result.value || result.value.length === 0) continue
+          const bar = [...result.value].reverse().find(item => item.date <= state.tradeDate) ?? result.value[result.value.length - 1]
+          if (!(bar.close > 0)) continue
+          points.push({ symbol: meta.symbol, ...(meta.name === undefined ? {} : { name: meta.name }), label: meta.symbol.split('.')[0], close: bar.close, ...(bar.volume === undefined ? {} : { volume: bar.volume }), ...(bar.openInterest === undefined ? {} : { openInterest: bar.openInterest }) })
+          if (bar.date > asOfDate) asOfDate = bar.date
+        } catch { /* optional market chart: skip this contract */ }
+      }
+      if (points.length >= 2) {
+        const first = analysis.holdings.find(h => h.product === product)
+        termStructures.push({ product, name: first?.name ?? product.toUpperCase(), asOfDate: asOfDate || state.tradeDate, points })
+      }
+    }
+    let contract: FuturesMarketChartsView['contract'] = null
+    try {
+      const result = await dailyBars.call(this.options.data, topHolding.symbol, 60)
+      if (result.state === 'ok' && result.value && result.value.length > 0) {
+        const bars = result.value.filter(bar => bar.close > 0 && bar.date <= state.tradeDate).map(bar => ({ date: bar.date, close: bar.close, ...(bar.volume === undefined ? {} : { volume: bar.volume }), ...(bar.openInterest === undefined ? {} : { openInterest: bar.openInterest }) }))
+        if (bars.length > 0) contract = { symbol: topHolding.symbol, ...(topHolding.name === undefined ? {} : { name: topHolding.name }), product: topHolding.product, bars }
+      }
+    } catch { /* optional */ }
+    if (termStructures.length === 0 && contract === null) notices.push('历史日 K 暂不可用，行情类图表稍后再试')
+    const value: FuturesMarketChartsView = { available: termStructures.length > 0 || contract !== null, ...(notices.length > 0 ? { notice: [...new Set(notices)].join('；') } : {}), termStructures, contract }
+    this.boardMarketCache = { key, value }
+    return value
   }
 
   async exportLedger(): Promise<FuturesLedgerExport> {

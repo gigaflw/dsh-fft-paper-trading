@@ -15,6 +15,7 @@ const PARTS = [
   '35-hooks.js',
   '40-stock-tabs.js',
   '45-board.js',
+  '47-futures-board.js',
   '50-futures.js',
   '60-shell.js',
   '65-settings.js',

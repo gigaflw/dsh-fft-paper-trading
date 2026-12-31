@@ -615,7 +615,7 @@ try {
   const switched = await scenario('futures-switch')
   assert('futures switch renders the account', typeof switched.head === 'string' && switched.head.includes('期货 ·'), switched.head ?? '')
   assert('futures stats labels', Array.isArray(switched.stats) && switched.stats.some(text => text.includes('总权益')) && switched.stats.some(text => text.includes('风险度')), JSON.stringify(switched.stats))
-  assert('futures has four tabs and no market tab', switched.tabs.length === 4 && !switched.tabs.some(text => text.includes('行情')), JSON.stringify(switched.tabs))
+  assert('futures starts on holdings analysis and keeps its legacy tabs without a market tab', switched.tabs.length === 5 && switched.tabs[0] === '分析持仓' && !switched.tabs.some(text => text.includes('行情')), JSON.stringify(switched.tabs))
   await shot('futures-trade.png')
 
   // 3b. 期货合约要素栏复用同一套把手与折叠

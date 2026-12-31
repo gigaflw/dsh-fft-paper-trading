@@ -352,7 +352,7 @@ test('browser bundle: futures account switch, four tabs and the futures endpoint
     assert.ok(source.includes(`'${endpoint}'`), `missing endpoint ${endpoint}`)
   }
   // Four wallet tabs: no futures market page and no futures K-line.
-  assert.match(source, /FUTURES_TABS = \['trade', 'positions', 'orders', 'review'\]/)
+  assert.match(source, /FUTURES_TABS = \['analysis', 'trade', 'positions', 'orders', 'review'\]/)
   const futuresScope = sliceBetween('function FuturesDashboard', 'function StockDashboard')
   assert.ok(!futuresScope.includes('KlinePane'), 'the futures half must not render a K-line')
   assert.ok(!futuresScope.includes('setSymbolQuote'), 'the futures half must not touch the stock quote state')

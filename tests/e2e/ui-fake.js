@@ -328,6 +328,7 @@
     // The holdings board is mocked per-scenario through window.__boardFixture; legacy
     // ticket scenarios keep it null and never open the analysis tab.
     'board/get': () => window.__boardFixture ?? stockBoardFixture,
+    'futures/board/get': () => window.__futuresBoardFixture ?? null,
     'market/status': () => ({ phase: 'continuous_am', tradeDate: '2026-10-22', canSubmit: true, canMatch: true }),
     'review/daily': () => [],
     'cash/flow': () => [],
@@ -2646,13 +2647,17 @@
         .find(button => button.textContent.trim() === '期货')
       if (!switchButton) throw new Error('account switch missing')
       e2e.click(switchButton)
-      await e2e.wait(() => document.querySelector('.pt-workspace-futures'))
       result.head = await e2e.wait(() => e2e.text('.pt-head').includes('期货 ·') ? e2e.text('.pt-head').replace(/\n/g, ' ') : null)
+      await e2e.wait(() => [...document.querySelectorAll('.pt-tab')].some(el => el.textContent.trim() === '分析持仓'), 4000)
+      result.tabs = [...document.querySelectorAll('.pt-tab')].map(el => el.textContent.trim())
+      // Product default is the futures holdings board; legacy ticket scenarios enter Trade explicitly.
+      const tradeTab = [...document.querySelectorAll('.pt-tab')].find(el => el.textContent.trim() === '交易')
+      if (tradeTab) e2e.click(tradeTab)
+      await e2e.wait(() => document.querySelector('.pt-workspace-futures'))
       result.stats = [...document.querySelectorAll('.pt-stat')].map(el => el.innerText.replace(/\n/g, ' '))
       result.previewText = e2e.text('.pt-preview-pane')
       result.submitTitle = document.querySelector('.pt-ticket-submit')?.title ?? null
       result.meta = e2e.text('.pt-ticket-meta')
-      result.tabs = [...document.querySelectorAll('.pt-tab')].map(el => el.textContent.trim())
       return result
     }
     if (name === 'futures-quote-stale') {

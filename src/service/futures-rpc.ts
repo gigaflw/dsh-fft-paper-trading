@@ -182,6 +182,8 @@ export function createFuturesRpcHandler(target: FuturesService | FuturesServiceR
           return ok(await service.review(periodOf(record(payload).period)))
         case 'futures/analytics/get':
           return ok(await service.analysis())
+        case 'futures/board/get':
+          return ok(await service.board())
         case 'futures/tick':
           return ok(await service.tick())
         default:

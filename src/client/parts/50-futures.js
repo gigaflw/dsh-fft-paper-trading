@@ -12,12 +12,14 @@
       const [positions, setPositions] = useState([])
       const [orders, setOrders] = useState([])
       const [review, setReview] = useState(null)
+      const [board, setBoard] = useState(null)
       const [period, setPeriod] = useState('30d')
       const periodRef = useRef(period)
       useEffect(() => { periodRef.current = period }, [period])
       const reviewSeq = useRef(0)
       const loadAllSeq = useRef(0)
-      const [tab, setTab] = useState('trade')
+      // Default entry is the futures holdings board; tickets remain one click away.
+      const [tab, setTab] = useState('analysis')
       const [error, setError] = useState(null)
       /** The banner holds one failure; its source decides which success clears it. */
       const reportError = useCallback((source, cause) => { setError({ ...errorOf(cause), source }) }, [])
@@ -68,12 +70,13 @@
         const requestedPeriod = reviewPeriod
         const account = accountScope.current
         try {
-          const [nextAccount, nextStatus, nextPositions, nextOrders, nextDataSource] = await Promise.all([
+          const [nextAccount, nextStatus, nextPositions, nextOrders, nextDataSource, nextBoard] = await Promise.all([
             request('futures/account/get'),
             request('futures/status'),
             request('futures/positions'),
             request('futures/orders'),
             rpc('market/data-source'),
+            request('futures/board/get'),
           ])
           if (!alive.current) return null
           if (seq === loadAllSeq.current && accountScope.current === account) {
@@ -82,6 +85,7 @@
             setPositions(nextPositions)
             setOrders(nextOrders)
             setDataSource(nextDataSource)
+            setBoard(nextBoard)
             dataSourceRef.current = nextDataSource
             clearError('refresh')
           }
@@ -182,7 +186,8 @@
         }
       }, [loadAll, contract, fetchQuote, tab, loadReview, request])
 
-      useVisiblePolling(poll)
+      // Analysis is a reading surface: no live ticket/tick polling while it is open.
+      useVisiblePolling(poll, tab === 'analysis' ? 0 : 5000)
 
       const selectContract = useCallback(next => {
         setContract(next)
@@ -461,6 +466,7 @@
         setError(null)
         setNotice('')
         setAccount(null)
+        setBoard(null)
         setBusy(false)
         submitting.current = false
         placeKey.current = { key: '', id: '' }
@@ -534,7 +540,9 @@
           },
         }, `${FUTURES_TAB_LABEL[key]}${badge}`)
       }))
-      const tabBody = tab === 'trade'
+      const tabBody = tab === 'analysis'
+        ? h(PaperFuturesBoard.FuturesBoardTab, { board, accountId: currentAccountId ?? 'futures' })
+        : tab === 'trade'
         ? h(FuturesTradeTab, {
           account, request, clearError,
           contract, selectContract, form, setForm, quote: displayQuote, quoteNotice,
@@ -665,7 +673,9 @@
             onRailReset: () => applyLayout({ rail: null }),
           }),
           )
-          : h('div', { className: 'pt-main' }, tabBar, h('div', { className: 'pt-tab-body' }, tabBody)),
+          : tab === 'analysis'
+            ? h('div', { className: 'pt-workspace', 'data-board': 'true' }, h('div', { className: 'pt-main' }, tabBar, h('div', { className: 'pt-tab-body' }, tabBody)))
+            : h('div', { className: 'pt-main' }, tabBar, h('div', { className: 'pt-tab-body' }, tabBody)),
       )
     }
 
