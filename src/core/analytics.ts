@@ -135,7 +135,7 @@ export function computePerformanceSeries(input: PerformanceInput): PerformanceSe
     points,
     summary: {
       startDate,
-      asOf: input.asOf,
+      asOf,
       days,
       observations: series.length,
       totalReturnPct,

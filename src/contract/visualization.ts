@@ -27,7 +27,7 @@ export interface NavPoint {
 export interface BenchmarkView {
   symbol: string
   name: string
-  /** Growth index, 1 at the account's first observation; dates match the nav series. */
+  /** Growth index: normalized to the account's first observation when history covers it, otherwise cropped to the first common date and pinned to the portfolio index there. */
   points: Array<{ date: string; index: number }>
 }
 

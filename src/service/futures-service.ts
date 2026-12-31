@@ -914,8 +914,8 @@ export class FuturesService {
         try {
           const result = await dailyBars.call(this.options.data, meta.symbol, 5)
           if (result.state !== 'ok' || !result.value || result.value.length === 0) continue
-          const bar = [...result.value].reverse().find(item => item.date <= state.tradeDate) ?? result.value[result.value.length - 1]
-          if (!(bar.close > 0)) continue
+          const bar = [...result.value].reverse().find(item => item.date <= state.tradeDate)
+          if (bar === undefined || !(bar.close > 0)) continue
           points.push({ symbol: meta.symbol, ...(meta.name === undefined ? {} : { name: meta.name }), label: meta.symbol.split('.')[0], close: bar.close, ...(bar.volume === undefined ? {} : { volume: bar.volume }), ...(bar.openInterest === undefined ? {} : { openInterest: bar.openInterest }) })
           if (bar.date > asOfDate) asOfDate = bar.date
         } catch { /* optional market chart: skip this contract */ }
@@ -935,7 +935,8 @@ export class FuturesService {
     } catch { /* optional */ }
     if (termStructures.length === 0 && contract === null) notices.push('历史日 K 暂不可用，行情类图表稍后再试')
     const value: FuturesMarketChartsView = { available: termStructures.length > 0 || contract !== null, ...(notices.length > 0 ? { notice: [...new Set(notices)].join('；') } : {}), termStructures, contract }
-    this.boardMarketCache = { key, value }
+    // Only cache complete, clean results. Partial failures retry on the next open/refresh; shared dailyBars has its own short backoff.
+    if (value.available && value.notice === undefined) this.boardMarketCache = { key, value }
     return value
   }
 

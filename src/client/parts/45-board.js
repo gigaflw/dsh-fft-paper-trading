@@ -91,16 +91,23 @@
         const s = b.series || []
         if (s.length === 0) return pbEmpty('暂无净值数据')
         const bench = b.benchmark && Array.isArray(b.benchmark.points) && b.benchmark.points.length ? b.benchmark : null
+        const n = s.length
+        const retP = s.map(p => p.totalReturn)
         const benchMap = new Map(bench ? bench.points.map(p => [p.date, p.index - 1]) : [])
-        const hasBench = bench !== null && s.every(p => benchMap.has(p.date))
+        const benchPts = bench ? s.map((p, i) => ({ i, ret: benchMap.get(p.date) })).filter(pt => Number.isFinite(pt.ret)) : []
+        const hasBench = bench !== null && benchPts.length > 0
+        const firstBenchIndex = hasBench ? benchPts[0].i : 0
+        const lastBenchIndex = hasBench ? benchPts[benchPts.length - 1].i : n - 1
         const W = compact ? 520 : 620
         const H = compact ? 296 : 322
         const L = 48, R = compact ? 54 : 58, T = 26, mainH = compact ? 150 : 170, gap = compact ? 32 : 36, ddH = compact ? 43 : 46
         const pw = W - L - R
-        const n = s.length
         const x = i => n <= 1 ? L + pw / 2 : L + i / (n - 1) * pw
-        const retP = s.map(p => p.totalReturn)
-        const retB = hasBench ? s.map(p => benchMap.get(p.date)) : []
+        const retB = hasBench ? benchPts.map(pt => pt.ret) : []
+        const benchLastRet = hasBench ? retB[retB.length - 1] : null
+        const fullCoverage = hasBench && firstBenchIndex === 0
+        const benchPeriodRet = hasBench ? (fullCoverage ? benchLastRet : (1 + benchLastRet) / (1 + retB[0]) - 1) : null
+        const portfolioPeriodRet = hasBench ? (fullCoverage ? retP[n - 1] : (1 + retP[lastBenchIndex]) / (1 + retP[firstBenchIndex]) - 1) : null
         let lo = Math.min(...retP, ...(hasBench ? retB : []), 0)
         let hi = Math.max(...retP, ...(hasBench ? retB : []), 0)
         const pad = Math.max(0.0012, (hi - lo) * 0.14)
@@ -127,7 +134,7 @@
         const areaP = `${pathP} L${x(n - 1).toFixed(1)},${zero.toFixed(1)} L${x(0).toFixed(1)},${zero.toFixed(1)} Z`
         out += `<path d="${areaP}" fill="rgba(207,86,35,.07)"/>`
         if (hasBench) {
-          const pathB = s.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(retB[i]).toFixed(1)}`).join(' ')
+          const pathB = benchPts.map((pt, j) => `${j === 0 ? 'M' : 'L'}${x(pt.i).toFixed(1)},${y(pt.ret).toFixed(1)}`).join(' ')
           out += `<path d="${pathB}" fill="none" stroke="var(--pb-teal)" stroke-width="1.6" stroke-dasharray="6 3" stroke-linejoin="round"/>`
         }
         out += `<path d="${pathP}" fill="none" stroke="var(--pb-accent)" stroke-width="2.1" stroke-linejoin="round"/>`
@@ -136,12 +143,12 @@
         let labelPY = yP + 3
         let labelBY = null
         if (hasBench) {
-          const yB = y(retB[n - 1])
+          const yB = y(benchLastRet)
           labelBY = yB + 3
-          if (Math.abs(labelPY - labelBY) < 12) {
+          if (lastBenchIndex === n - 1 && Math.abs(labelPY - labelBY) < 12) {
             if (yP <= yB) { labelPY = yP - 2; labelBY = yB + 11 } else { labelBY = yB - 2; labelPY = yP + 11 }
           }
-          out += `<circle cx="${x(n - 1).toFixed(1)}" cy="${yB.toFixed(1)}" r="3.4" fill="var(--pb-teal)" stroke="var(--pb-card)" stroke-width="1.3"/><text x="${W - R + 8}" y="${labelBY.toFixed(1)}" font-size="10.5" font-weight="650" fill="var(--pb-teal)">${pbSignedPct(retB[n - 1])}</text>`
+          out += `<circle cx="${x(lastBenchIndex).toFixed(1)}" cy="${yB.toFixed(1)}" r="3.4" fill="var(--pb-teal)" stroke="var(--pb-card)" stroke-width="1.3"/><text x="${x(lastBenchIndex) + (lastBenchIndex === n - 1 ? 12 : -8)}" y="${(lastBenchIndex === n - 1 ? labelBY : yB - 8).toFixed(1)}" text-anchor="${lastBenchIndex === n - 1 ? 'start' : 'end'}" font-size="10.5" font-weight="650" fill="var(--pb-teal)">${pbSignedPct(benchLastRet)}</text>`
         }
         out += `<text x="${W - R + 8}" y="${labelPY.toFixed(1)}" font-size="10.5" font-weight="650" fill="var(--pb-accent)">${pbSignedPct(retP[n - 1])}</text>`
         const ddTop = T + mainH + gap
@@ -182,17 +189,17 @@
         if (hasBench) {
           const tipBench = pbTipBox(`基准同期 · ${pbEsc(bench.name)}`,
             pbTipRowHtml('基准代码', pbEsc(bench.symbol)) +
-            pbTipRowHtml('基准同期', pbSignedPct(retB[n - 1]), pbToneClass(retB[n - 1])) +
-            pbTipRowHtml('组合同期', pbSignedPct(retP[n - 1]), pbToneClass(retP[n - 1])),
-            '基准以组合首个观察日为 1 归一到同一区间；取真实收盘行情。')
+            pbTipRowHtml('基准同期', pbSignedPct(benchPeriodRet), pbToneClass(benchPeriodRet)) +
+            pbTipRowHtml('组合同期', pbSignedPct(portfolioPeriodRet), pbToneClass(portfolioPeriodRet)),
+            fullCoverage ? '基准与组合同期累计收益直接比较；取真实收盘行情。' : '基准仅覆盖后段共同区间：此处显示共同区间内的基准收益，不与账户此前累计收益混算。')
           const tipEdge = pbTipBox('相对基准',
-            pbTipRowHtml('相对基准', pbSignedPct(retP[n - 1] - retB[n - 1]), pbToneClass(retP[n - 1] - retB[n - 1])),
-            '相对基准 = 组合同期累计收益 − 基准同期收益；正值表示跑赢基准。')
-          chips.push(`<span class="pb-chip pb-chip-info" tabindex="0" data-tip="${pbEsc(tipBench)}">基准同期 <b style="color:${pbToneColor(retB[n - 1])}">${pbSignedPct(retB[n - 1])}</b></span>`)
-          chips.push(`<span class="pb-chip pb-chip-info" tabindex="0" data-tip="${pbEsc(tipEdge)}">相对基准 <b>${pbSignedPct(retP[n - 1] - retB[n - 1])}</b></span>`)
+            pbTipRowHtml('相对基准', pbSignedPct(portfolioPeriodRet - benchPeriodRet), pbToneClass(portfolioPeriodRet - benchPeriodRet)),
+            '相对基准 = 共同区间内组合收益 − 基准收益；正值表示跑赢基准。')
+          chips.push(`<span class="pb-chip pb-chip-info" tabindex="0" data-tip="${pbEsc(tipBench)}">基准同期 <b style="color:${pbToneColor(benchPeriodRet)}">${pbSignedPct(benchPeriodRet)}</b></span>`)
+          chips.push(`<span class="pb-chip pb-chip-info" tabindex="0" data-tip="${pbEsc(tipEdge)}">相对基准 <b>${pbSignedPct(portfolioPeriodRet - benchPeriodRet)}</b></span>`)
         }
         const note = hasBench
-          ? `上：组合净值与基准 ${pbEsc(bench.name)}（${pbEsc(bench.symbol)}）同轴对比；下：组合自身回撤水下图。组合为账本日终快照 + 当前估值；基准为真实收盘行情。悬停或聚焦曲线可查看逐日明细。`
+          ? `上：组合净值与基准 ${pbEsc(bench.name)}（${pbEsc(bench.symbol)}）同轴对比；下：组合自身回撤水下图。组合为账本日终快照 + 当前估值；基准为真实收盘行情。${benchPts.length < n ? `基准行情仅覆盖 ${pbEsc(bench.points[0].date)} 起的共同区间。` : ''}悬停或聚焦曲线可查看逐日明细。`
           : `上：组合净值；下：回撤水下图。组合为账本日终快照 + 当前估值${b.benchmarkNotice ? `；${pbEsc(b.benchmarkNotice)}，暂不展示基准线` : '；基准行情暂不可用，暂不展示基准线'}。悬停或聚焦曲线可查看逐日明细。`
         const hits = s.map((p, i) => {
           const left = i === 0 ? L : (x(i - 1) + x(i)) / 2
@@ -203,7 +210,7 @@
             pbTipRowHtml('组合市值', `¥${cents(p.equityCents)}`)
           if (hasBench) {
             const br = benchMap.get(p.date)
-            body += pbTipSepHtml + pbTipRowHtml('基准同期', pbSignedPct(br), pbToneClass(br)) + pbTipRowHtml('相对基准', pbSignedPct(p.totalReturn - br), pbToneClass(p.totalReturn - br))
+            if (Number.isFinite(br)) body += pbTipSepHtml + pbTipRowHtml('基准同期', pbSignedPct(br), pbToneClass(br)) + pbTipRowHtml('相对基准', pbSignedPct(p.totalReturn - br), pbToneClass(p.totalReturn - br))
           }
           const tip = pbTipBox(`${pbEsc(p.date)} · 组合`, body, '累计收益为时间加权净值；回撤相对此前最高增长指数。')
           return `<rect class="pb-hit" tabindex="0" role="img" aria-label="${pbEsc(p.date)} 净值明细" x="${left.toFixed(1)}" y="${T}" width="${Math.max(1, right - left).toFixed(1)}" height="${(ddTop + ddH - T).toFixed(1)}" fill="transparent" pointer-events="all" data-tip="${pbEsc(tip)}" data-cross-x="${x(i).toFixed(1)}"/>`

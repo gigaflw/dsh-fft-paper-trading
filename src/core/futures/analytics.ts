@@ -9,6 +9,7 @@
  */
 
 import type { FuturesAnalysisView, FuturesHoldingAnalysis } from '../../futures-contract.js'
+import type { EquityObservation } from '../../contract/analytics.js'
 import {
   computePerformance,
   liveEquitySeries,
@@ -18,11 +19,15 @@ import { amountCents } from './money.js'
 import { markToMarket, riskRatioView, unrealizedPnlCents as unrealizedPnlFor } from './margin.js'
 import type { FuturesAccountState, FuturesPosition } from './types.js'
 
-function signedFlows(state: FuturesAccountState): Map<string, number> {
+export function signedFlows(state: FuturesAccountState): Map<string, number> {
   const byDate = new Map<string, number>()
+  const liveDate = futuresEffectiveLiveDate(state)
   for (const flow of state.cashFlows) {
     const signed = flow.type === 'deposit' ? flow.amountCents : -flow.amountCents
-    byDate.set(flow.tradeDate, (byDate.get(flow.tradeDate) ?? 0) + signed)
+    // After settlement the live point replaces the last closed snapshot; flows
+    // booked to the next trade date belong to that same live observation.
+    const date = flow.tradeDate > liveDate ? liveDate : flow.tradeDate
+    byDate.set(date, (byDate.get(date) ?? 0) + signed)
   }
   return byDate
 }
@@ -45,6 +50,18 @@ function priceReturnPct(position: FuturesPosition): number | null {
   if (!(position.avgPrice > 0) || !(position.lastPrice > 0)) return null
   const move = (position.lastPrice - position.avgPrice) / position.avgPrice
   return position.side === 'long' ? move : -move
+}
+
+/** The date the live mark belongs to. After settlement it replaces the last closed snapshot instead of inventing a future zero-return day. */
+export function futuresEffectiveLiveDate(state: FuturesAccountState): string {
+  const lastSnapshot = state.dayEquity[state.dayEquity.length - 1]
+  const openedEarlier = typeof state.lastOpenedDate === 'string' && state.lastOpenedDate !== '' && state.lastOpenedDate !== state.tradeDate
+  if (!openedEarlier) return state.tradeDate
+  return lastSnapshot?.date ?? state.lastOpenedDate
+}
+
+export function futuresLiveEquitySeries(state: FuturesAccountState, equityCents: number): EquityObservation[] {
+  return liveEquitySeries(state.dayEquity, futuresEffectiveLiveDate(state), equityCents)
 }
 
 function toHoldingAnalysis(
@@ -101,7 +118,7 @@ export function toFuturesAnalysis(state: FuturesAccountState): FuturesAnalysisVi
   }
   const grossNotionalCents = longNotionalCents + shortNotionalCents
   const performance = computePerformance({
-    series: liveEquitySeries(state.dayEquity, state.tradeDate, equityCents),
+    series: futuresLiveEquitySeries(state, equityCents),
     flowsByDate: signedFlows(state),
     initialCashCents: state.initialCashCents,
     asOf: state.tradeDate,

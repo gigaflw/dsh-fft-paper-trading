@@ -20,6 +20,7 @@ import type {
   WeightPoint,
 } from '../contract/visualization.js'
 import type { AccountState } from './types.js'
+import { tradeDateOf } from './calendar.js'
 import { profileOf } from './instrument.js'
 import {
   computePerformanceSeries,
@@ -301,11 +302,12 @@ export function alignBenchmark(
   symbol: string,
   name: string,
   firstNavIndex = 1,
+  accountIndices?: readonly number[],
 ): BenchmarkView | null {
   if (accountDates.length === 0 || bars.length === 0) return null
   const closes = new Map<string, number>()
   for (const bar of bars) {
-    const date = bar.time.slice(0, 10)
+    const date = tradeDateOf(bar.time)
     if (bar.close > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date)) closes.set(date, bar.close)
   }
   const sortedDates = [...closes.keys()].sort()
@@ -326,11 +328,23 @@ export function alignBenchmark(
   // booking the portfolio's first-day move as permanent alpha.
   const first = accountDates[0]
   const hasEarlier = sortedDates.some(date => date < first)
-  const base = hasEarlier ? closeOnOrBefore(sortedDates.filter(date => date < first).at(-1)!) : closes.get(first)
+  let effectiveDates = accountDates
+  let base = hasEarlier ? closeOnOrBefore(sortedDates.filter(date => date < first).at(-1)!) : closes.get(first)
+  let scale = hasEarlier ? 1 : firstNavIndex
+  if (base === undefined || !(base > 0)) {
+    // A long-lived account can start before the provider's ETF window. Keep the
+    // overlap: start the benchmark at the first covered account observation and
+    // pin its index to the portfolio's index on that day.
+    const startIndex = accountDates.findIndex(date => closeOnOrBefore(date) !== undefined)
+    if (startIndex < 0) return null
+    effectiveDates = accountDates.slice(startIndex)
+    const firstCovered = effectiveDates[0]
+    base = closeOnOrBefore(firstCovered)
+    scale = accountIndices?.[startIndex] ?? firstNavIndex
+  }
   if (base === undefined || !(base > 0)) return null
-  const scale = hasEarlier ? 1 : firstNavIndex
   const points: Array<{ date: string; index: number }> = []
-  for (const date of accountDates) {
+  for (const date of effectiveDates) {
     const close = closeOnOrBefore(date)
     if (close === undefined) return null
     points.push({ date, index: close / base * scale })

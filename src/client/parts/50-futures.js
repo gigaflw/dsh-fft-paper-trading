@@ -13,6 +13,7 @@
       const [orders, setOrders] = useState([])
       const [review, setReview] = useState(null)
       const [board, setBoard] = useState(null)
+      const boardSeq = useRef(0)
       const [period, setPeriod] = useState('30d')
       const periodRef = useRef(period)
       useEffect(() => { periodRef.current = period }, [period])
@@ -20,6 +21,8 @@
       const loadAllSeq = useRef(0)
       // Default entry is the futures holdings board; tickets remain one click away.
       const [tab, setTab] = useState('analysis')
+      const tabRef = useRef(tab)
+      useEffect(() => { tabRef.current = tab }, [tab])
       const [error, setError] = useState(null)
       /** The banner holds one failure; its source decides which success clears it. */
       const reportError = useCallback((source, cause) => { setError({ ...errorOf(cause), source }) }, [])
@@ -70,13 +73,12 @@
         const requestedPeriod = reviewPeriod
         const account = accountScope.current
         try {
-          const [nextAccount, nextStatus, nextPositions, nextOrders, nextDataSource, nextBoard] = await Promise.all([
+          const [nextAccount, nextStatus, nextPositions, nextOrders, nextDataSource] = await Promise.all([
             request('futures/account/get'),
             request('futures/status'),
             request('futures/positions'),
             request('futures/orders'),
             rpc('market/data-source'),
-            request('futures/board/get'),
           ])
           if (!alive.current) return null
           if (seq === loadAllSeq.current && accountScope.current === account) {
@@ -85,7 +87,6 @@
             setPositions(nextPositions)
             setOrders(nextOrders)
             setDataSource(nextDataSource)
-            setBoard(nextBoard)
             dataSourceRef.current = nextDataSource
             clearError('refresh')
           }
@@ -95,6 +96,26 @@
           return null
         }
       }, [clearError, request])
+
+      /** Board loading is independent from trading polls: a failed or slow chart never blocks tickets. */
+      const loadBoard = useCallback(async () => {
+        const seq = ++boardSeq.current
+        const account = accountScope.current
+        try {
+          const next = await request('futures/board/get')
+          if (!alive.current || seq !== boardSeq.current || accountScope.current !== account) return
+          setBoard(next)
+          clearError('board')
+        } catch (cause) {
+          if (!alive.current || seq !== boardSeq.current || accountScope.current !== account) return
+          if (tabRef.current === 'analysis') reportError('board', cause)
+        }
+      }, [clearError, reportError, request])
+
+      const accountReady = account !== null
+      useEffect(() => {
+        if (tab === 'analysis' && accountReady) void loadBoard()
+      }, [tab, accountReady, loadBoard])
 
       const loadReview = useCallback(async (key = period) => {
         const seq = ++reviewSeq.current
@@ -403,13 +424,14 @@
         setBusy(true)
         try {
           await loadAll()
+          if (tab === 'analysis') await loadBoard()
           if (tab === 'review') await loadReview()
           if (contract !== null) void fetchQuote(contract.symbol)
           setPreviewNonce(value => value + 1)
         } finally {
           setBusy(false)
         }
-      }, [loadAll, loadReview, tab, contract, fetchQuote])
+      }, [loadAll, loadBoard, loadReview, tab, contract, fetchQuote])
 
       const reset = useCallback(async () => {
         const account = accountScope.current
@@ -422,6 +444,7 @@
           setPreview(null)
           setReceipt(null)
           await loadAll(true)
+          if (tab === 'analysis') { setBoard(null); await loadBoard() }
           if (tab === 'review') await loadReview()
           setPreviewNonce(value => value + 1)
           clearError('reset')
@@ -432,7 +455,7 @@
         } finally {
           setBusy(false)
         }
-      }, [loadAll, loadReview, tab, clearError])
+      }, [loadAll, loadBoard, loadReview, tab, clearError])
 
       /** 注资/提款只动可用资金；保证金已被持仓占用，提款上限就是可用资金。 */
       const moveCash = useCallback(async () => {
@@ -447,6 +470,7 @@
           if (accountScope.current !== account) return
           setAccount(next)
           await loadAll(true)
+          if (tab === 'analysis') await loadBoard()
           if (tab === 'review') await loadReview(periodRef.current)
           setPreviewNonce(value => value + 1)
           setCashAmount('')
@@ -459,7 +483,7 @@
         } finally {
           setBusy(false)
         }
-      }, [cashAmount, cashSide, loadAll, loadReview, tab, clearError])
+      }, [cashAmount, cashSide, loadAll, loadBoard, loadReview, tab, clearError])
 
       /** Per-account view state cleared before another ledger is loaded. */
       const clearAccountView = useCallback(() => {
@@ -467,6 +491,7 @@
         setNotice('')
         setAccount(null)
         setBoard(null)
+        boardSeq.current += 1
         setBusy(false)
         submitting.current = false
         placeKey.current = { key: '', id: '' }
@@ -537,6 +562,7 @@
           onClick: () => {
             setTab(key)
             if (key !== 'review') clearError('review')
+            if (key !== 'analysis') clearError('board')
           },
         }, `${FUTURES_TAB_LABEL[key]}${badge}`)
       }))

@@ -12,18 +12,9 @@ import type {
   FuturesTradeDayView,
 } from '../../futures-contract.js'
 import { latestPointsByDate } from '../analytics.js'
-import { computePerformanceSeries, liveEquitySeries } from '../analytics.js'
-import { toFuturesAnalysis } from './analytics.js'
+import { computePerformanceSeries } from '../analytics.js'
+import { futuresLiveEquitySeries, signedFlows, toFuturesAnalysis } from './analytics.js'
 import type { FuturesAccountState, FuturesPositionSnapshot } from './types.js'
-
-function signedFlows(state: FuturesAccountState): Map<string, number> {
-  const byDate = new Map<string, number>()
-  for (const flow of state.cashFlows) {
-    const signed = flow.type === 'deposit' ? flow.amountCents : -flow.amountCents
-    byDate.set(flow.tradeDate, (byDate.get(flow.tradeDate) ?? 0) + signed)
-  }
-  return byDate
-}
 
 function notionalCents(position: FuturesPositionSnapshot, closePrices: Record<string, number> | undefined): number {
   const price = position.lastPrice ?? closePrices?.[position.symbol] ?? position.avgPrice
@@ -105,7 +96,7 @@ export function toFuturesBoard(state: FuturesAccountState, analysisInput?: Retur
   const analysis = analysisInput ?? toFuturesAnalysis(state)
   const flows = signedFlows(state)
   const perf = computePerformanceSeries({
-    series: liveEquitySeries(state.dayEquity, state.tradeDate, analysis.equityCents),
+    series: futuresLiveEquitySeries(state, analysis.equityCents),
     flowsByDate: flows,
     initialCashCents: state.initialCashCents,
     asOf: state.tradeDate,

@@ -339,3 +339,20 @@ test('board service: a stale-tail benchmark success expires after 15 minutes ins
   }
 })
 
+
+test('benchmark dates use Shanghai trade dates even when bars serialize at the previous UTC day', () => {
+  const bars = [
+    { ...bar('2026-10-18', 1), time: '2026-10-18T16:00:00.000Z', close: 1.1 },
+    { ...bar('2026-10-19', 1), time: '2026-10-19T16:00:00.000Z', close: 1.2 },
+  ]
+  const aligned = alignBenchmark([DATE1, DATE2], bars, '510300.SH', '沪深300ETF')
+  assert.deepEqual(aligned?.points, [{ date: DATE1, index: 1 }, { date: DATE2, index: 1.2 / 1.1 }])
+})
+
+test('benchmark crops to the covered overlap for accounts older than the provider window', () => {
+  const bars = [bar('2026-10-19', 10), bar('2026-10-20', 11)]
+  const aligned = alignBenchmark(['2025-01-02', '2025-01-03', DATE1, DATE2], bars, '510300.SH', '沪深300ETF', 1, [1, 1.05, 1.1, 1.2])
+  assert.deepEqual(aligned?.points.map(p => p.date), [DATE1, DATE2])
+  assert.ok(Math.abs(aligned.points[0].index - 1.1) < 1e-12)
+  assert.ok(Math.abs(aligned.points[1].index - 1.21) < 1e-12)
+})

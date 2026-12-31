@@ -15,6 +15,7 @@ import type {
   FuturesDataResult,
   FuturesMarketDataPort,
   FuturesRawClose,
+  FuturesRawDailyBar,
   FuturesRawLimit,
   FuturesRawQuote,
   FuturesRawSettle,
@@ -28,6 +29,8 @@ export const FUTURES_QUOTE_DEGRADED_MS = 300_000
 export const FUTURES_QUOTE_MISSING_MS = 5_000
 /** Other daily tables back off for a minute after failure. */
 export const FUTURES_TABLE_FAILURE_MS = 60_000
+/** Research-chart daily bars change at most once per session; reuse them briefly across accounts. */
+export const FUTURES_DAILY_BARS_TTL_MS = 10 * 60_000
 const BATCH_SIZE = 20
 
 export interface CachedFuturesMarketDataOptions {
@@ -118,6 +121,9 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
   readonly resolvesCloses = true
   readonly ownsMarketState = true
   private readonly cancelHandlers = new Set<() => void>()
+  private readonly dailyBarsCache = new Map<string, { at: number; value: FuturesRawDailyBar[] }>()
+  private readonly dailyBarsInflight = new Map<string, Promise<FuturesDataResult<FuturesRawDailyBar[]>>>()
+  private readonly dailyBarsFailures = new Map<string, { at: number; result: FuturesDataResult<FuturesRawDailyBar[]> }>()
 
   constructor(private readonly inner: FuturesMarketDataPort, options: CachedFuturesMarketDataOptions = {}) {
     this.now = options.now ?? (() => Date.now())
@@ -171,6 +177,9 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
     this.limitsBySymbol.clear()
     this.settleByDate.clear()
     this.failureCache.clear()
+    this.dailyBarsCache.clear()
+    this.dailyBarsInflight.clear()
+    this.dailyBarsFailures.clear()
     if (this.quoteTimer !== undefined) {
       clearTimeout(this.quoteTimer)
       this.quoteTimer = undefined
@@ -548,6 +557,48 @@ export class CachedFuturesMarketData implements FuturesMarketDataPort {
   }
 
   /** Host-round batch prefetch: one daily/minutes call plus one quote fallback batch, frozen per contract. */
+  /** Shared historical daily bars for research charts; short TTL, failure backoff and single-flight. */
+  async dailyBars(symbol: string, limit = 60): Promise<FuturesDataResult<FuturesRawDailyBar[]>> {
+    const inner = this.inner.dailyBars
+    if (inner === undefined) return { state: 'failed', value: [], notice: '当前行情源不支持历史日 K' }
+    const normalized = Math.max(1, Math.min(500, Math.floor(limit)))
+    const key = `${symbol}:${normalized}`
+    const now = this.now()
+    const cached = this.dailyBarsCache.get(key)
+    if (cached !== undefined && now - cached.at < FUTURES_DAILY_BARS_TTL_MS) return { state: 'ok', value: cached.value.map(bar => ({ ...bar })) }
+    const failure = this.dailyBarsFailures.get(key)
+    if (failure !== undefined && now - failure.at < this.tableFailureMs) return failure.result
+    const pending = this.dailyBarsInflight.get(key)
+    if (pending !== undefined) return this.cancellable(pending)
+    const generation = this.generation
+    const promise = (async (): Promise<FuturesDataResult<FuturesRawDailyBar[]>> => {
+      let result: FuturesDataResult<FuturesRawDailyBar[]>
+      try {
+        result = await this.cancellable(this.withTimeout(
+          Promise.resolve().then(() => inner.call(this.inner, symbol, normalized)),
+          { state: 'failed', value: [], notice: '历史日 K 请求超时' },
+        ))
+      } catch (error) {
+        result = { state: 'failed', value: [], notice: error instanceof Error ? error.message : String(error) }
+      }
+      if (this.generation !== generation) return { state: 'failed', value: [], notice: '数据源已切换，请重试' }
+      if (result.state === 'ok' && result.value !== undefined && result.value.length > 0) {
+        this.dailyBarsCache.set(key, { at: this.now(), value: result.value.map(bar => ({ ...bar })) })
+        this.dailyBarsFailures.delete(key)
+        return result
+      }
+      const failed: FuturesDataResult<FuturesRawDailyBar[]> = result.state === 'denied'
+        ? { state: 'denied', value: [], ...(result.notice === undefined ? {} : { notice: result.notice }), ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) }
+        : { state: 'failed', value: [], notice: result.notice ?? '历史日 K 暂不可用', ...(result.noticeCode === undefined ? {} : { noticeCode: result.noticeCode }) }
+      this.dailyBarsFailures.set(key, { at: this.now(), result: failed })
+      return failed
+    })().finally(() => {
+      if (this.dailyBarsInflight.get(key) === promise) this.dailyBarsInflight.delete(key)
+    })
+    this.dailyBarsInflight.set(key, promise)
+    return promise
+  }
+
   async prefetchCloses(symbols: readonly string[], date: string): Promise<void> {
     const generation = this.generation
     const missing = uniqueSymbols(symbols).filter(symbol => !this.finalCloses.has(`${date}|${symbol}`))

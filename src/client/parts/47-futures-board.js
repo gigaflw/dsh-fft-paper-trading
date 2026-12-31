@@ -68,7 +68,7 @@
         const s = b.series || []
         if (!s.length) return pfEmpty('暂无权益数据')
         const W = narrow ? 520 : 620, H = 390, L = 46, R = 54, T = 26, mainH = 128, dTop = 190, dH = 48, riskTop = 264, riskH = 86, pw = W - L - R, n = s.length
-        const x = i => L + i / (n - 1) * pw
+        const x = i => n <= 1 ? L + pw / 2 : L + i / (n - 1) * pw
         let out = ''
         const rets = s.map(p => p.totalReturn); let lo = Math.min(...rets, 0), hi = Math.max(...rets, 0); const pad = Math.max(0.005, (hi - lo) * 0.14); lo -= pad; hi += pad; const y = v => T + (hi - v) / (hi - lo) * mainH
         out += `<text x="${L}" y="14" font-size="10.5" fill="#667085">累计收益 · 时间加权</text>`
@@ -102,7 +102,7 @@
       function pfRenderExposure(b, narrow) {
         const s = b.series || []
         if (!s.length) return pfEmpty('暂无敞口数据')
-        const W = narrow ? 520 : 620, H = 270, L = 48, R = 50, T = 26, B = 38, pw = W - L - R, ph = H - T - B, n = s.length, x = i => L + i / (n - 1) * pw
+        const W = narrow ? 520 : 620, H = 270, L = 48, R = 50, T = 26, B = 38, pw = W - L - R, ph = H - T - B, n = s.length, x = i => n <= 1 ? L + pw / 2 : L + i / (n - 1) * pw
         const maxV = Math.max(...s.map(p => Math.max(p.longExposurePct, p.shortExposurePct, Math.abs(p.netExposurePct))), 0.5); const yMax = Math.ceil(maxV * 1.16 * 2) / 2; const y = v => T + (yMax - v) / (2 * yMax) * ph; const zero = y(0); let out = ''
         for (const v of [yMax, yMax / 2, 0, -yMax / 2, -yMax]) { const yy = y(v); out += `<line x1="${L}" y1="${yy.toFixed(1)}" x2="${W - R}" y2="${yy.toFixed(1)}" stroke="${v === 0 ? '#cfd8e3' : '#e4e8ef'}" ${v === 0 ? '' : 'stroke-dasharray="3 4"'}/><text x="${L - 8}" y="${(yy + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#8a95a6">${v === 0 ? '0' : `${v > 0 ? '+' : ''}${v.toFixed(1)}×`}</text>` }
         const pathFor = (getter, negate = false) => s.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(negate ? -getter(p) : getter(p)).toFixed(1)}`).join(' ')
@@ -185,8 +185,8 @@
 
       function pfRenderGauge(b) {
         const eq = b.equityCents || 0, margin = b.marginCents || 0, risk = eq > 0 ? margin / eq : 0; const warn = b.riskThresholds?.warnRiskRatio ?? 0.8, liq = b.riskThresholds?.liquidateRiskRatio ?? 1
-        const peakWarn = Math.max(warn, 0.01); const usedPct = Math.min(100, Math.max(0, risk / peakWarn * 100)); const safePct = Math.max(0, Math.min(100, (peakWarn - risk) / peakWarn * 100)); const buffer = Math.max(0, eq * warn - margin); const gross = eq > 0 ? (b.longNotionalCents + b.shortNotionalCents) / eq : 0
-        return `<div class="pf-gauge"><div class="pf-gauge-top"><div><span class="pf-gauge-big">${pfPct(risk, 1)}</span><span class="pf-gauge-label">当前风险度</span></div><div class="pf-gauge-side">预警线 ${pfPct(warn, 0)} · 强平线 ${pfPct(liq, 0)}<br>公式：占用保证金 ÷ 权益</div></div><div class="pf-gauge-track"><div class="pf-gauge-used" style="width:${usedPct.toFixed(1)}%"></div><div class="pf-gauge-safe" style="width:${safePct.toFixed(1)}%"></div>${liq > warn ? `<div class="pf-gauge-danger" style="width:${((liq - warn) / peakWarn * 100).toFixed(1)}%"></div>` : ''}<span class="pf-gauge-mark" style="left:calc(${(warn / peakWarn * 100).toFixed(1)}% - 1px)"></span></div><div class="pf-gauge-scale"><span>0%</span><span>${pfPct(peakWarn / 2, 0)}</span><span>预警 ${pfPct(warn, 0)}</span></div><div class="pf-gauge-kpis"><div><span>占用保证金</span><b>¥${pfWan(margin)}</b></div><div><span>距预警线缓冲</span><b>¥${pfWan(buffer)}</b></div><div><span>名义杠杆（总敞口/权益）</span><b>${gross.toFixed(2)}×</b></div><div><span>账户权益</span><b>¥${pfWan(eq)}</b></div></div></div>` + pfChips([['当前风险度', pfPct(risk, 1), '#8a5a12'], ['状态', risk < warn ? '低于预警线' : '已触及预警线', risk < warn ? '' : '#b23b2e'], ['预警线', pfPct(warn, 0), '#8a5a12'], ['强平线', pfPct(liq, 0), '#b23b2e']]) + `<div class="pb-note">条形颜色：橙 = 已占用保证金；灰绿 = 到预警线前的安全缓冲；浅暖 = 预警线到强平线之间的缓冲。阈值取账户当前设置，不用当前阈值反推历史是否触发。</div>`
+        const domain = Math.max(warn, liq, risk, 0.01); const usedPct = Math.min(100, Math.max(0, risk / domain * 100)); const warnPct = Math.min(100, Math.max(0, warn / domain * 100)); const liqPct = Math.min(100, Math.max(0, liq / domain * 100)); const safePct = Math.max(0, warnPct - usedPct); const dangerPct = Math.max(0, liqPct - Math.max(warnPct, usedPct)); const restPct = Math.max(0, 100 - usedPct - safePct - dangerPct); const buffer = Math.max(0, eq * warn - margin); const gross = eq > 0 ? (b.longNotionalCents + b.shortNotionalCents) / eq : 0
+        return `<div class="pf-gauge"><div class="pf-gauge-top"><div><span class="pf-gauge-big">${eq > 0 ? pfPct(risk, 1) : '权益不足'}</span><span class="pf-gauge-label">当前风险度</span></div><div class="pf-gauge-side">预警线 ${pfPct(warn, 0)} · 强平线 ${pfPct(liq, 0)}<br>公式：占用保证金 ÷ 权益</div></div><div class="pf-gauge-track"><div class="pf-gauge-used" style="width:${usedPct.toFixed(1)}%"></div><div class="pf-gauge-safe" style="width:${safePct.toFixed(1)}%"></div><div class="pf-gauge-danger" style="width:${dangerPct.toFixed(1)}%"></div><div class="pf-gauge-rest" style="width:${restPct.toFixed(1)}%"></div><span class="pf-gauge-mark" style="left:calc(${warnPct.toFixed(1)}% - 1px)"></span></div><div class="pf-gauge-scale"><span>0%</span><span>${pfPct(domain / 2, 0)}</span><span>${pfPct(domain, 0)}</span></div><div class="pf-gauge-kpis"><div><span>占用保证金</span><b>¥${pfWan(margin)}</b></div><div><span>距预警线缓冲</span><b>¥${pfWan(buffer)}</b></div><div><span>名义杠杆（总敞口/权益）</span><b>${gross.toFixed(2)}×</b></div><div><span>账户权益</span><b>¥${pfWan(eq)}</b></div></div></div>` + pfChips([['当前风险度', pfPct(risk, 1), '#8a5a12'], ['状态', risk < warn ? '低于预警线' : '已触及预警线', risk < warn ? '' : '#b23b2e'], ['预警线', pfPct(warn, 0), '#8a5a12'], ['强平线', pfPct(liq, 0), '#b23b2e']]) + `<div class="pb-note">条形颜色：橙 = 已占用保证金；灰绿 = 到预警线前的安全缓冲；浅暖 = 预警线到强平线之间的缓冲。阈值取账户当前设置，不用当前阈值反推历史是否触发。</div>`
       }
 
       function pfTreemapRects(items, x, y, w, h, out) {
@@ -264,7 +264,7 @@
       function pfRenderMarketChart(b) {
         const c = b.market?.contract; if (!b.market?.available || !c || !c.bars?.length) return pfEmpty(b.market?.notice || '历史日 K 暂不可用；行情类图表稍后再试')
         const rows = c.bars.filter(r => isFiniteNumber(r.close) && r.close > 0); if (!rows.length) return pfEmpty('历史日 K 暂不可用')
-        const W = 620, H = 274, L = 50, R = 56, T = 24, B = 40, pw = W - L - R, ph = H - T - B, n = rows.length, x = i => L + i / (n - 1) * pw
+        const W = 620, H = 274, L = 50, R = 56, T = 24, B = 40, pw = W - L - R, ph = H - T - B, n = rows.length, x = i => n <= 1 ? L + pw / 2 : L + i / (n - 1) * pw
         const hasFlow = rows.some(r => isFiniteNumber(r.volume) || isFiniteNumber(r.openInterest)); const pMin = Math.min(...rows.map(r => r.close)), pMax = Math.max(...rows.map(r => r.close)); const pPad = Math.max(pMax * 0.01, (pMax - pMin) * 0.12); const yP = v => T + (pMax + pPad - v) / (pMax - pMin + pPad * 2) * ph
         const flows = rows.map(r => Math.max(isFiniteNumber(r.volume) ? r.volume : 0, isFiniteNumber(r.openInterest) ? r.openInterest : 0)); const maxFlow = Math.max(...flows, 1) * 1.12; const yF = v => T + (maxFlow - v) / maxFlow * ph; let out = ''
         if (hasFlow) rows.forEach((r, i) => { if (!isFiniteNumber(r.volume)) return; const h = r.volume / maxFlow * ph, bw = Math.max(2, pw / n * 0.62); out += `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${(T + ph - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="#b8c6d8" fill-opacity=".42"><title>${r.date} · 成交量 ${r.volume.toLocaleString('zh-CN')} 手</title></rect>` })
@@ -349,9 +349,11 @@
         .pt-board .pf-gauge-label { font-size:12px; color:var(--pb-muted); margin-left:6px; }
         .pt-board .pf-gauge-side { text-align:right; font-size:11.5px; color:var(--pb-muted); line-height:1.7; }
         .pt-board .pf-gauge-track { position:relative; height:20px; border-radius:7px; overflow:hidden; background:var(--pb-line); display:flex; }
+        .pt-board .pf-gauge-track > div { flex:0 0 auto; }
         .pt-board .pf-gauge-used { height:100%; background:linear-gradient(90deg,#cf5623,#e07a48); }
         .pt-board .pf-gauge-safe { height:100%; background:#dce7df; }
         .pt-board .pf-gauge-danger { height:100%; background:#f4dfd1; }
+        .pt-board .pf-gauge-rest { height:100%; background:var(--pb-line-soft); }
         .pt-board .pf-gauge-mark { position:absolute; top:-3px; bottom:-3px; width:2px; background:#b8862f; }
         .pt-board .pf-gauge-scale { display:flex; justify-content:space-between; margin-top:5px; font-size:10px; color:var(--pb-faint); font-variant-numeric:tabular-nums; }
         .pt-board .pf-gauge-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:12px; }

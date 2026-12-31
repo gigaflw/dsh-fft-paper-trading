@@ -1450,8 +1450,14 @@ export class PaperService {
           initialCashCents: state.initialCashCents,
           asOf: state.tradeDate,
         }).points[0]?.index ?? 1
-        value = alignBenchmark(dates, result.bars, '510300.SH', '沪深300ETF', firstNavIndex)
-        resultBarsCoverAsOf = result.bars.some(bar => bar.time.slice(0, 10) >= analysis.asOf)
+        const perfPoints = computePerformanceSeries({
+          series: equityPoints,
+          flowsByDate: signedFlows(state),
+          initialCashCents: state.initialCashCents,
+          asOf: state.tradeDate,
+        }).points
+        value = alignBenchmark(dates, result.bars, '510300.SH', '沪深300ETF', firstNavIndex, perfPoints.map(point => point.index))
+        resultBarsCoverAsOf = result.bars.some(bar => tradeDateOf(bar.time) >= analysis.asOf)
         if (value === null) notice = '基准行情未覆盖账户区间'
       } else {
         notice = '基准行情暂不可用'

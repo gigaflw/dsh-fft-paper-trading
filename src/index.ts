@@ -212,6 +212,9 @@ export function apply(ctx: Context, options: ApplyOptions = {}): void {
     limits: symbols => futuresMarket.limits(symbols),
     settle: (symbols, tradeDate) => futuresMarket.settle(symbols, tradeDate),
     closes: (symbols, date) => futuresMarket.closes(symbols, date),
+    dailyBars: (symbol, limit) => futuresMarket.dailyBars === undefined
+      ? Promise.resolve({ state: 'failed' as const, value: [], notice: '当前行情源不支持历史日 K' })
+      : futuresMarket.dailyBars(symbol, limit),
   }
   const futuresCached = new CachedFuturesMarketData(futuresData, {
     ...(options.now === undefined ? {} : { now: () => options.now!().getTime() }),
