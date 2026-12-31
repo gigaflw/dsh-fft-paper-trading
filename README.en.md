@@ -7,7 +7,7 @@
 
 Open an A-share, exchange-traded fund or commodity futures account in DeepSeek Harness without opening a brokerage account, with a built-in free data source
 
-![Trade page: fill in symbol, side and quantity, and the cost and post-trade cash are computed as you type; the K-line chart stays on the right](assets/screenshots/trade.jpg)
+![Holdings analysis page: holdings list, equity against the CSI 300 ETF benchmark, drawdown and contribution waterfall](assets/screenshots/analysis-stock.jpg)
 
 > DSH ≥ 0.2.0-rc.2 · quotes, trading calendar and K-line built in · ledger stored locally
 

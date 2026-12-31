@@ -7,7 +7,7 @@
 
 在 DeepSeek Harness 里开一个不用开户的 A 股 / 场内基金 / 商品期货账户，内置免费数据源
 
-![交易页：填完代码、方向、数量，成本与成交后现金即时算出；右侧常驻 K 线](assets/screenshots/trade.jpg)
+![分析持仓页：持仓列表、净值对比沪深300ETF、回撤与贡献瀑布](assets/screenshots/analysis-stock.jpg)
 
 > DSH ≥ 0.2.0-rc.2 · 自带行情、交易日历与 K 线 · 账本存本地
 
